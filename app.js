@@ -22,6 +22,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 const nowIso = () => new Date().toISOString();
 
 let tab = ['all', 'work', 'private'].includes(lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
+let view = lsGet('tasklist.view') === 'repeat' ? 'repeat' : 'priority';
 let doneOpen = false;
 let today = R.todayStr();
 
@@ -96,6 +97,7 @@ function section(title, tasks) {
 function render() {
   today = R.todayStr();
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  document.querySelectorAll('#viewSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
   const list = $('list'); list.textContent = '';
   const mine = data.tasks.filter(t => tab === 'all' || t.category === tab);
   const undone = mine.filter(t => !t.done);
@@ -109,11 +111,20 @@ function render() {
   const done = mine.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
 
   if (!undone.length) list.append(el('p', 'empty', 'タスクはありません。下の入力欄から追加できます。'));
-  if (urgent.length) list.append(section(`今日・期限切れ (${urgent.length})`, urgent));
-  [1, 2, 3].forEach(p => {
-    const ts = rest.filter(t => t.priority === p).sort(byDue);
-    if (ts.length) list.append(section(`優先度 ${PRI[p]} (${ts.length})`, ts));
-  });
+  if (view === 'repeat') {
+    const groups = [['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年'], [null, '繰り返しなし']];
+    const byPri = (a, b) => (a.priority - b.priority) || byDue(a, b);
+    groups.forEach(([type, label]) => {
+      const ts = undone.filter(t => (t.repeat ? t.repeat.type : null) === type).sort(byPri);
+      if (ts.length) list.append(section(`${label} (${ts.length})`, ts));
+    });
+  } else {
+    if (urgent.length) list.append(section(`今日・期限切れ (${urgent.length})`, urgent));
+    [1, 2, 3].forEach(p => {
+      const ts = rest.filter(t => t.priority === p).sort(byDue);
+      if (ts.length) list.append(section(`優先度 ${PRI[p]} (${ts.length})`, ts));
+    });
+  }
   const ds = el('section');
   const h = el('button', 'sec-title toggle', `済 (${done.length})`);
   h.type = 'button'; h.setAttribute('aria-expanded', String(doneOpen));
@@ -153,6 +164,7 @@ $('detailBtn').onclick = () => {
   openSheet(null, newTask({ title, category: tab === 'private' ? 'private' : 'work' }));
 };
 
+document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => { view = b.dataset.view; lsSet('tasklist.view', view); render(); });
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; lsSet('tasklist.tab', tab); render(); });
 
 // ---------- menu ----------

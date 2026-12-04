@@ -27,6 +27,13 @@
     <button role="tab" data-tab="work">業務</button>
     <button role="tab" data-tab="private">プライベート</button>
   </nav>
+  <div class="viewbar" role="group" aria-label="表示切替">
+    <span class="viewlabel">表示：</span>
+    <div id="viewSeg" class="seg compact">
+      <button type="button" data-view="priority" aria-pressed="true">優先度別</button>
+      <button type="button" data-view="repeat" aria-pressed="false">繰り返し別</button>
+    </div>
+  </div>
   <div id="banner" class="banner" hidden>
     <span>バックアップを書き出しましょう</span>
     <button id="bannerExport" class="btn small">書き出す</button>
