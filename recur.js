@@ -1,0 +1,116 @@
+// Pure date logic. Dates are "YYYY-MM-DD" local calendar strings; math on y/m/d integers.
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+const RR_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+
+export function parseDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) throw new Error('bad date: ' + s);
+  return { y: +m[1], m: +m[2], d: +m[3] };
+}
+export function fmt(y, m, d) { return `${pad(y, 4)}-${pad(m)}-${pad(d)}`; }
+export function daysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+export function weekdayOf(s) {
+  const { y, m, d } = parseDate(s);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+export function todayStr(now = new Date()) {
+  return fmt(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+export function compareDates(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+export function addDays(s, n) {
+  const { y, m, d } = parseDate(s);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return fmt(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+
+function monthlyDay(y, m, day) {
+  const dim = daysInMonth(y, m);
+  return day === 'last' ? dim : Math.min(day, dim);
+}
+
+export function nextDue(repeat, dueDate, today) {
+  let start = dueDate || today;
+  if (compareDates(today, start) > 0) start = today;
+  const { y, m, d } = parseDate(start);
+  switch (repeat.type) {
+    case 'daily':
+      return addDays(start, 1);
+    case 'weekly': {
+      const set = new Set(repeat.weekdays || []);
+      if (!set.size) return addDays(start, 7);
+      for (let i = 1; i <= 7; i++) {
+        const c = addDays(start, i);
+        if (set.has(weekdayOf(c))) return c;
+      }
+      return addDays(start, 7);
+    }
+    case 'monthly': {
+      const c = fmt(y, m, monthlyDay(y, m, repeat.day));
+      if (compareDates(c, start) > 0) return c;
+      const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+      return fmt(ny, nm, monthlyDay(ny, nm, repeat.day));
+    }
+    case 'yearly': {
+      const c = fmt(y, repeat.month, Math.min(repeat.day, daysInMonth(y, repeat.month)));
+      if (compareDates(c, start) > 0) return c;
+      return fmt(y + 1, repeat.month, Math.min(repeat.day, daysInMonth(y + 1, repeat.month)));
+    }
+  }
+  throw new Error('unknown repeat');
+}
+
+// First matching date on or after `from` (used to prefill the due date).
+export function firstOnOrAfter(repeat, from) {
+  return nextDue(repeat, null, addDays(from, -1));
+}
+
+export function formatDue(date, today) {
+  if (!date) return '';
+  const { m, d } = parseDate(date);
+  return `${m}/${d}(${WD[weekdayOf(date)]})`;
+}
+
+export function dueStatus(date, today) {
+  if (!date) return 'none';
+  const c = compareDates(date, today);
+  return c < 0 ? 'overdue' : c === 0 ? 'today' : 'future';
+}
+
+export function repeatLabel(repeat) {
+  if (!repeat) return '';
+  switch (repeat.type) {
+    case 'daily': return '毎日';
+    case 'weekly': {
+      const days = [...(repeat.weekdays || [])].sort((a, b) => a - b).map(i => WD[i]);
+      return '毎週 ' + days.join('・');
+    }
+    case 'monthly': return repeat.day === 'last' ? '毎月末' : `毎月${repeat.day}日`;
+    case 'yearly': return `毎年${repeat.month}/${repeat.day}`;
+  }
+  return '';
+}
+
+export function googleCalendarUrl(task, today = todayStr()) {
+  const start = task.dueDate || today;
+  const compact = s => s.replace(/-/g, '');
+  const parts = [
+    'action=TEMPLATE',
+    'text=' + encodeURIComponent(task.title),
+    'dates=' + compact(start) + '/' + compact(addDays(start, 1)),
+    'details=' + encodeURIComponent('タスクリストから登録'),
+  ];
+  const r = task.repeat;
+  if (r) {
+    let rule = null;
+    if (r.type === 'daily') rule = 'FREQ=DAILY';
+    else if (r.type === 'weekly') {
+      const days = [...(r.weekdays || [])].sort((a, b) => a - b).map(i => RR_DAYS[i]);
+      rule = 'FREQ=WEEKLY' + (days.length ? ';BYDAY=' + days.join(',') : '');
+    } else if (r.type === 'monthly') rule = 'FREQ=MONTHLY;BYMONTHDAY=' + (r.day === 'last' ? -1 : r.day);
+    else if (r.type === 'yearly') rule = `FREQ=YEARLY;BYMONTH=${r.month};BYMONTHDAY=${r.day}`;
+    if (rule) parts.push('recur=' + encodeURIComponent('RRULE:' + rule));
+  }
+  return 'https://calendar.google.com/calendar/render?' + parts.join('&');
+}

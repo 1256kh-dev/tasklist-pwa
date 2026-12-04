@@ -1,0 +1,357 @@
+import * as R from './recur.js';
+
+const KEY = 'tasklist.v1';
+const $ = id => document.getElementById(id);
+const PRI = { 1: '高', 2: '中', 3: '低' };
+const CAT = { work: '業務', private: 'プライベート' };
+const DAY = 86400000;
+
+// ---------- storage ----------
+let data = load();
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && d.version === 1 && Array.isArray(d.tasks)) return { lastExportAt: null, ...d };
+  } catch (e) {}
+  return { version: 1, tasks: [], lastExportAt: null };
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('保存できませんでした（容量不足の可能性）'); } }
+const lsGet = (k, def = null) => { try { return localStorage.getItem(k) ?? def; } catch (e) { return def; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+const nowIso = () => new Date().toISOString();
+
+let tab = ['all', 'work', 'private'].includes(lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
+let doneOpen = false;
+let today = R.todayStr();
+
+function newTask(over) {
+  const n = nowIso();
+  return { id: uid(), title: '', category: 'work', priority: 2, dueDate: null, repeat: null, done: false, doneAt: null, createdAt: n, updatedAt: n, ...over };
+}
+
+// ---------- undo / toast ----------
+let snapshot = null, toastTimer = null;
+function mutate(fn, msg) {
+  snapshot = JSON.stringify(data.tasks);
+  fn();
+  save(); render();
+  if (msg) showToast(msg);
+}
+function showToast(msg) {
+  $('toastMsg').textContent = msg;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 5000);
+}
+function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
+$('toastUndo').onclick = () => {
+  if (snapshot) { data.tasks = JSON.parse(snapshot); snapshot = null; save(); render(); }
+  hideToast();
+};
+
+// ---------- render ----------
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function taskRow(t) {
+  const row = el('div', 'task' + (t.done ? ' done' : ''));
+  const chkWrap = el('label', 'check');
+  const chk = el('input'); chk.type = 'checkbox'; chk.checked = t.done;
+  chk.setAttribute('aria-label', (t.done ? '未完了に戻す: ' : '完了にする: ') + t.title);
+  chk.onchange = () => toggle(t.id);
+  chkWrap.append(chk);
+  const body = el('div', 'body');
+  body.setAttribute('role', 'button'); body.tabIndex = 0;
+  body.append(el('div', 'title', t.title));
+  const meta = el('div', 'meta');
+  if (t.dueDate) {
+    const st = R.dueStatus(t.dueDate, today);
+    const lab = (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '') + R.formatDue(t.dueDate, today);
+    meta.append(el('span', st, lab));
+  }
+  if (t.repeat) meta.append(el('span', null, '↻ ' + R.repeatLabel(t.repeat)));
+  if (tab === 'all') meta.append(el('span', 'tag', CAT[t.category]));
+  if (meta.children.length) body.append(meta);
+  body.onclick = () => openSheet(t);
+  body.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(t); } };
+  row.append(chkWrap, body);
+  if (!t.done) {
+    const b = el('button', 'badge p' + t.priority, PRI[t.priority]);
+    b.type = 'button'; b.setAttribute('aria-label', '優先度 ' + PRI[t.priority] + '（タップで変更）');
+    b.onclick = e => { e.stopPropagation(); mutate(() => { t.priority = t.priority % 3 + 1; t.updatedAt = nowIso(); }); };
+    row.append(b);
+  }
+  return row;
+}
+
+function section(title, tasks) {
+  const s = el('section');
+  s.append(el('h2', 'sec-title', title));
+  const card = el('div', 'card');
+  tasks.forEach(t => card.append(taskRow(t)));
+  s.append(card);
+  return s;
+}
+
+function render() {
+  today = R.todayStr();
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  const list = $('list'); list.textContent = '';
+  const mine = data.tasks.filter(t => tab === 'all' || t.category === tab);
+  const undone = mine.filter(t => !t.done);
+  const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
+  const urgent = undone.filter(dueNow).sort((a, b) => {
+    const ao = R.dueStatus(a.dueDate, today) === 'overdue', bo = R.dueStatus(b.dueDate, today) === 'overdue';
+    return (bo - ao) || (a.priority - b.priority) || R.compareDates(a.dueDate, b.dueDate);
+  });
+  const rest = undone.filter(t => !dueNow(t));
+  const byDue = (a, b) => (a.dueDate ? (b.dueDate ? R.compareDates(a.dueDate, b.dueDate) : -1) : (b.dueDate ? 1 : 0)) || a.createdAt.localeCompare(b.createdAt);
+  const done = mine.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
+
+  if (!undone.length) list.append(el('p', 'empty', 'タスクはありません。下の入力欄から追加できます。'));
+  if (urgent.length) list.append(section(`今日・期限切れ (${urgent.length})`, urgent));
+  [1, 2, 3].forEach(p => {
+    const ts = rest.filter(t => t.priority === p).sort(byDue);
+    if (ts.length) list.append(section(`優先度 ${PRI[p]} (${ts.length})`, ts));
+  });
+  const ds = el('section');
+  const h = el('button', 'sec-title toggle', `済 (${done.length})`);
+  h.type = 'button'; h.setAttribute('aria-expanded', String(doneOpen));
+  h.onclick = () => { doneOpen = !doneOpen; render(); };
+  ds.append(h);
+  if (doneOpen && done.length) { const c = el('div', 'card'); done.forEach(t => c.append(taskRow(t))); ds.append(c); }
+  list.append(ds);
+  updateBanner();
+}
+
+// ---------- actions ----------
+function toggle(id) {
+  const t = data.tasks.find(x => x.id === id); if (!t) return;
+  if (t.done) {
+    mutate(() => { t.done = false; t.doneAt = null; t.updatedAt = nowIso(); });
+  } else if (t.repeat) {
+    mutate(() => {
+      const n = nowIso();
+      data.tasks.push({ ...t, id: uid(), repeat: null, done: true, doneAt: n, updatedAt: n });
+      t.dueDate = R.nextDue(t.repeat, t.dueDate, R.todayStr());
+      t.updatedAt = n;
+    }, '済にしました');
+  } else {
+    mutate(() => { t.done = true; t.doneAt = nowIso(); t.updatedAt = t.doneAt; }, '済にしました');
+  }
+}
+
+$('addBar').onsubmit = e => {
+  e.preventDefault();
+  const title = $('addInput').value.trim();
+  if (!title) return;
+  mutate(() => data.tasks.push(newTask({ title, category: tab === 'private' ? 'private' : 'work' })));
+  $('addInput').value = '';
+};
+$('detailBtn').onclick = () => {
+  const title = $('addInput').value.trim();
+  openSheet(null, newTask({ title, category: tab === 'private' ? 'private' : 'work' }));
+};
+
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; lsSet('tasklist.tab', tab); render(); });
+
+// ---------- menu ----------
+const menu = $('menu');
+function setMenu(open) { menu.hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open)); }
+$('menuBtn').onclick = e => { e.stopPropagation(); setMenu(menu.hidden); };
+document.addEventListener('click', e => { if (!menu.contains(e.target)) setMenu(false); });
+menu.onclick = e => {
+  const act = e.target.dataset && e.target.dataset.act; if (!act) return;
+  setMenu(false);
+  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone })[act]();
+};
+
+function clearDone() {
+  const n = data.tasks.filter(t => t.done).length;
+  if (!n) { alert('済のタスクはありません'); return; }
+  if (!confirm(`済のタスク ${n}件 をすべて削除しますか？`)) return;
+  mutate(() => { data.tasks = data.tasks.filter(t => !t.done); }, '削除しました');
+}
+
+// ---------- export / import ----------
+function doExport() {
+  data.lastExportAt = nowIso(); save();
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const name = `tasks-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.json`;
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  render();
+}
+function validTask(t) {
+  return t && typeof t.id === 'string' && typeof t.title === 'string' && t.title &&
+    ['work', 'private'].includes(t.category) && [1, 2, 3].includes(t.priority) &&
+    (t.dueDate === null || /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) && typeof t.done === 'boolean';
+}
+$('importFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d || d.version !== 1 || !Array.isArray(d.tasks) || !d.tasks.every(validTask)) throw new Error('bad');
+    if (!confirm(`現在のデータを置き換えて ${d.tasks.length}件 を読み込みますか？`)) return;
+    const n = nowIso();
+    mutate(() => {
+      data.tasks = d.tasks.map(t => ({ repeat: null, doneAt: null, createdAt: n, updatedAt: n, ...t }));
+      data.lastExportAt = d.lastExportAt || null;
+    });
+  } catch (err) { alert('読み込めませんでした。ファイルの形式が正しくありません。'); }
+};
+
+// ---------- backup banner ----------
+function updateBanner() {
+  let show = data.tasks.length > 0;
+  if (show && data.lastExportAt) show = Date.now() - Date.parse(data.lastExportAt) > 30 * DAY;
+  const dis = +lsGet('tasklist.bannerDismissed', 0);
+  if (show && dis && Date.now() - dis < 7 * DAY) show = false;
+  $('banner').hidden = !show;
+}
+$('bannerExport').onclick = doExport;
+$('bannerClose').onclick = () => { lsSet('tasklist.bannerDismissed', String(Date.now())); updateBanner(); };
+
+// ---------- notifications ----------
+async function askNotify() {
+  if (!('Notification' in window)) { alert('このブラウザは通知に対応していません'); return; }
+  const p = await Notification.requestPermission();
+  if (p === 'granted') maybeNotify(); else alert('通知は許可されませんでした');
+}
+async function maybeNotify() {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (lsGet('tasklist.notifiedOn') === today) return;
+    const items = data.tasks.filter(t => !t.done && ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today)));
+    if (!items.length) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    lsSet('tasklist.notifiedOn', today);
+    await reg.showNotification(`今日・期限切れのタスク ${items.length}件`, {
+      body: items.slice(0, 3).map(t => t.title).join('\n'), icon: 'icons/icon-192.png', tag: 'tasklist-daily'
+    });
+  } catch (e) {}
+}
+
+// ---------- edit sheet ----------
+const sheet = $('sheet');
+let draft = null, editingId = null;
+
+function segment(container, options, getVal, setVal) {
+  container.textContent = '';
+  options.forEach(([v, label]) => {
+    const b = el('button', null, label); b.type = 'button';
+    b.setAttribute('aria-pressed', String(getVal() === v));
+    b.onclick = () => { setVal(v); segment(container, options, getVal, setVal); };
+    container.append(b);
+  });
+}
+function selectOf(opts, val, onchange, label) {
+  const s = el('select'); s.setAttribute('aria-label', label);
+  opts.forEach(([v, l]) => { const o = el('option', null, l); o.value = v; s.append(o); });
+  s.value = String(val); s.onchange = () => onchange(s.value);
+  return s;
+}
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+
+function renderRepeatOpts() {
+  const box = $('repeatOpts'); box.textContent = '';
+  const r = draft.repeat; if (!r) return;
+  if (r.type === 'weekly') {
+    const chips = el('div', 'chips');
+    ['日', '月', '火', '水', '木', '金', '土'].forEach((l, i) => {
+      const b = el('button', null, l); b.type = 'button';
+      b.setAttribute('aria-pressed', String(r.weekdays.includes(i)));
+      b.onclick = () => {
+        r.weekdays = r.weekdays.includes(i) ? r.weekdays.filter(x => x !== i) : [...r.weekdays, i].sort();
+        b.setAttribute('aria-pressed', String(r.weekdays.includes(i)));
+        prefillDue();
+      };
+      chips.append(b);
+    });
+    box.append(chips);
+  } else if (r.type === 'monthly') {
+    box.append(selectOf([...range(1, 31).map(d => [d, d + '日']), ['last', '月末']], r.day,
+      v => { r.day = v === 'last' ? 'last' : +v; prefillDue(); }, '日'));
+  } else if (r.type === 'yearly') {
+    box.append(selectOf(range(1, 12).map(m => [m, m + '月']), r.month, v => { r.month = +v; prefillDue(); }, '月'));
+    box.append(selectOf(range(1, 31).map(d => [d, d + '日']), r.day, v => { r.day = +v; prefillDue(); }, '日'));
+  }
+}
+let dueAuto = false; // due value was prefilled (not typed by user)
+function prefillDue() {
+  const r = draft.repeat;
+  if (!r || (r.type === 'weekly' && !r.weekdays.length)) return;
+  if (!draft.dueDate || dueAuto) {
+    draft.dueDate = R.firstOnOrAfter(r, R.todayStr()); dueAuto = true;
+    $('fDue').value = draft.dueDate;
+  }
+}
+function setRepeatType(type) {
+  const now = R.todayStr(), p = R.parseDate(now);
+  if (type === 'none') draft.repeat = null;
+  else if (type === 'daily') draft.repeat = { type };
+  else if (type === 'weekly') draft.repeat = { type, weekdays: [R.weekdayOf(now)] };
+  else if (type === 'monthly') draft.repeat = { type, day: p.d };
+  else draft.repeat = { type, month: p.m, day: p.d };
+  renderRepeatOpts(); prefillDue();
+}
+const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']];
+function drawSheet() {
+  segment($('fCategory'), [['work', '業務'], ['private', 'プライベート']], () => draft.category, v => draft.category = v);
+  segment($('fPriority'), [[1, '高'], [2, '中'], [3, '低']], () => draft.priority, v => draft.priority = v);
+  segment($('fRepeat'), REPEAT_OPTS, () => draft.repeat ? draft.repeat.type : 'none', setRepeatType);
+  renderRepeatOpts();
+}
+function openSheet(task, fresh) {
+  editingId = task ? task.id : null;
+  draft = JSON.parse(JSON.stringify(task || fresh));
+  dueAuto = false;
+  $('sheetTitle').textContent = task ? 'タスクの編集' : 'タスクの詳細';
+  $('fTitle').value = draft.title; $('fDue').value = draft.dueDate || '';
+  $('editActions').hidden = !task;
+  drawSheet();
+  hideToast();
+  sheet.showModal();
+  if (!task) $('fTitle').focus();
+}
+$('fDue').onchange = () => { draft.dueDate = $('fDue').value || null; dueAuto = false; };
+$('fDueClear').onclick = () => { draft.dueDate = null; $('fDue').value = ''; dueAuto = false; };
+$('sheetCancel').onclick = () => sheet.close();
+sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+$('sheetForm').onsubmit = e => {
+  e.preventDefault();
+  const title = $('fTitle').value.trim();
+  if (!title) { $('fTitle').focus(); return; }
+  if (draft.repeat && draft.repeat.type === 'weekly' && !draft.repeat.weekdays.length) { alert('曜日を選んでください'); return; }
+  draft.title = title; draft.dueDate = $('fDue').value || null;
+  mutate(() => {
+    const n = nowIso();
+    if (editingId) {
+      const t = data.tasks.find(x => x.id === editingId);
+      if (t) Object.assign(t, { title: draft.title, category: draft.category, priority: draft.priority, dueDate: draft.dueDate, repeat: draft.repeat, updatedAt: n });
+    } else data.tasks.push({ ...draft, updatedAt: n });
+  });
+  if (!editingId) $('addInput').value = '';
+  sheet.close();
+};
+$('gcalBtn').onclick = () => {
+  const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null };
+  window.open(R.googleCalendarUrl(t), '_blank', 'noopener');
+};
+$('delBtn').onclick = () => {
+  if (!confirm('このタスクを削除しますか？')) return;
+  sheet.close();
+  mutate(() => { data.tasks = data.tasks.filter(t => t.id !== editingId); }, '削除しました');
+};
+
+// ---------- lifecycle ----------
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); maybeNotify(); } });
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+render();
+maybeNotify();

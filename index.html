@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>タスクリスト</title>
+<meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <h1>タスク</h1>
+    <button id="menuBtn" class="icon-btn" aria-label="メニュー" aria-haspopup="true" aria-expanded="false">⋯</button>
+    <div id="menu" class="menu" hidden>
+      <button data-act="export">書き出し（バックアップ）</button>
+      <button data-act="import">読み込み</button>
+      <button data-act="notify">通知を許可</button>
+      <button data-act="clearDone">済をすべて削除</button>
+    </div>
+  </header>
+  <nav id="tabs" class="tabs" role="tablist">
+    <button role="tab" data-tab="all">すべて</button>
+    <button role="tab" data-tab="work">業務</button>
+    <button role="tab" data-tab="private">プライベート</button>
+  </nav>
+  <div id="banner" class="banner" hidden>
+    <span>バックアップを書き出しましょう</span>
+    <button id="bannerExport" class="btn small">書き出す</button>
+    <button id="bannerClose" class="icon-btn small" aria-label="閉じる">×</button>
+  </div>
+  <main id="list"></main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden>
+  <span id="toastMsg"></span>
+  <button id="toastUndo" class="btn small">元に戻す</button>
+</div>
+
+<form id="addBar" class="addbar" autocomplete="off">
+  <input id="addInput" type="text" placeholder="タスクを入力…" enterkeyhint="done" aria-label="タスク名">
+  <button type="button" id="detailBtn" class="btn">詳細</button>
+  <button type="submit" class="btn primary">追加</button>
+</form>
+
+<dialog id="sheet" class="sheet">
+  <form id="sheetForm" method="dialog">
+    <h2 id="sheetTitle">タスクの詳細</h2>
+    <label class="field"><span>タイトル</span>
+      <input id="fTitle" type="text" required maxlength="300"></label>
+    <div class="field"><span>区分</span><div class="seg" id="fCategory"></div></div>
+    <div class="field"><span>優先度</span><div class="seg" id="fPriority"></div></div>
+    <div class="field"><span>期限</span>
+      <div class="row"><input id="fDue" type="date"><button type="button" id="fDueClear" class="btn">クリア</button></div></div>
+    <div class="field"><span>繰り返し</span><div class="seg" id="fRepeat"></div>
+      <div id="repeatOpts" class="repeat-opts"></div></div>
+    <div class="actions">
+      <button type="button" id="sheetCancel" class="btn">キャンセル</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+    <div class="actions edit-only" id="editActions">
+      <button type="button" id="gcalBtn" class="btn">Googleカレンダーに登録</button>
+      <button type="button" id="delBtn" class="btn danger">削除</button>
+    </div>
+  </form>
+</dialog>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>
