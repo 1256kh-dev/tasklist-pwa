@@ -77,8 +77,8 @@ t('repeatLabel', () => {
   assert.equal(R.repeatLabel(null), '');
   assert.equal(R.repeatLabel(D), '毎日');
   assert.equal(R.repeatLabel(W(4, 1)), '毎週 月・木');
-  assert.equal(R.repeatLabel(M(25)), '毎月25日');
-  assert.equal(R.repeatLabel(M('last')), '毎月末');
+  assert.equal(R.repeatLabel(M(25)), '毎月 25日');
+  assert.equal(R.repeatLabel(M('last')), '毎月 末日');
   assert.equal(R.repeatLabel(Y(12, 20)), '毎年12/20');
 });
 t('googleCalendarUrl basic', () => {
@@ -127,5 +127,41 @@ t('googleCalendarUrl recur is URL-encoded', () => {
   assert.ok(u.includes('&recur=RRULE%3AFREQ%3DWEEKLY%3BBYDAY%3DMO'));
 });
 
+const MD = (...days) => ({ type: 'monthly', days });
+const WK = { type: 'weekly', weekdays: [1, 2, 3, 4, 5] };
+t('平日 Fri -> Mon', () => assert.equal(R.nextDue(WK, T, T), '2026-12-07'));
+t('平日 Sat due, today Sat -> Mon', () => assert.equal(R.nextDue(WK, '2026-12-05', '2026-12-05'), '2026-12-07'));
+t('平日 Mon -> Tue', () => assert.equal(R.nextDue(WK, '2026-12-07', '2026-12-07'), '2026-12-08'));
+t('monthly 10,25 from 12/11 -> 12/25', () => assert.equal(R.nextDue(MD(10, 25), '2026-12-11', '2026-12-11'), '2026-12-25'));
+t('monthly 10,25 from 12/26 -> 1/10', () => assert.equal(R.nextDue(MD(10, 25), '2026-12-26', '2026-12-26'), '2027-01-10'));
+t('monthly 10,25 from 12/10 -> 12/25 (strictly after)', () => assert.equal(R.nextDue(MD(10, 25), '2026-12-10', '2026-12-10'), '2026-12-25'));
+t('monthly 10,25 uses max(due,today)', () => assert.equal(R.nextDue(MD(10, 25), '2026-09-10', T), '2026-12-10'));
+t('monthly [31,last] dedupe in Feb', () => {
+  assert.equal(R.nextDue(MD(31, 'last'), '2027-01-31', '2027-01-31'), '2027-02-28');
+  assert.equal(R.nextDue(MD(31, 'last'), '2027-02-28', '2027-02-28'), '2027-03-31');
+  assert.deepEqual(R.monthlyDays(MD(31, 'last', 31)), [31, 'last']);
+});
+t('monthly [1,15,last] order', () => assert.equal(R.nextDue(MD('last', 15, 1), '2026-12-15', '2026-12-15'), '2026-12-31'));
+t('old {day:X} equals days:[X]', () => {
+  assert.deepEqual(R.monthlyDays(M(25)), [25]);
+  assert.deepEqual(R.monthlyDays(M('last')), ['last']);
+  assert.equal(R.nextDue(M(25), '2026-12-26', '2026-12-26'), R.nextDue(MD(25), '2026-12-26', '2026-12-26'));
+});
+t('firstOnOrAfter monthly multi', () => assert.equal(R.firstOnOrAfter(MD(3, 25), T), '2026-12-25'));
+t('labels: multi monthly / weekdays', () => {
+  assert.equal(R.repeatLabel(MD(25, 10)), '毎月 10・25日');
+  assert.equal(R.repeatLabel(MD('last')), '毎月 末日');
+  assert.equal(R.repeatLabel(MD(1, 15, 'last')), '毎月 1・15日・末日');
+  assert.equal(R.repeatLabel(WK), '平日（月〜金）');
+  assert.equal(R.repeatLabel(W(1, 2, 3, 4, 5, 6)), '毎週 月・火・水・木・金・土');
+  assert.equal(R.repeatLabel(W(2, 4)), '毎週 火・木');
+  assert.ok(R.isWeekdays(WK) && !R.isWeekdays(W(1, 2, 3, 4)));
+});
+t('googleCalendarUrl monthly multi', () => {
+  const rr = r => decodeURIComponent(R.googleCalendarUrl({ title: 'x', dueDate: T, repeat: r }, T).split('recur=')[1]);
+  assert.equal(rr(MD(10, 25)), 'RRULE:FREQ=MONTHLY;BYMONTHDAY=10,25');
+  assert.equal(rr(MD(1, 'last')), 'RRULE:FREQ=MONTHLY;BYMONTHDAY=1,-1');
+  assert.equal(rr(WK), 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR');
+});
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

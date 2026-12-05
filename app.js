@@ -24,6 +24,7 @@ const nowIso = () => new Date().toISOString();
 
 let tab = data.lists.some(l => l.id === lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
 let view = lsGet('tasklist.view') === 'repeat' ? 'repeat' : 'priority';
+let density = lsGet('tasklist.density') === 'normal' ? 'normal' : 'compact'; // default: compact
 let doneOpen = false;
 let today = R.todayStr();
 
@@ -65,6 +66,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 
 function taskRow(t) {
   const row = el('div', 'task' + (t.done ? ' done' : ''));
+  // The whole left column is the <label>, so tapping anywhere in it toggles the checkbox.
   const chkWrap = el('label', 'check');
   const chk = el('input'); chk.type = 'checkbox'; chk.checked = t.done;
   chk.setAttribute('aria-label', (t.done ? '未完了に戻す: ' : '完了にする: ') + t.title);
@@ -82,12 +84,15 @@ function taskRow(t) {
   if (t.repeat) meta.append(el('span', null, '↻ ' + R.repeatLabel(t.repeat)));
   if (tab === 'all') meta.append(el('span', 'tag', listName(t.listId)));
   if (meta.children.length) body.append(meta);
-  if (t.note) body.append(el('div', 'note', '📝 ' + t.note.replace(/\s+/g, ' ')));
+  if (t.note) {
+    body.append(el('div', 'note', '📝 ' + t.note.replace(/\s+/g, ' ')));
+    const ic = el('span', 'note-ic', '📝'); ic.setAttribute('aria-label', 'メモあり'); body.append(ic);
+  }
   body.onclick = () => openSheet(t);
   body.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(t); } };
   row.append(chkWrap, body);
   if (!t.done) {
-    const b = el('button', 'badge p' + t.priority, PRI[t.priority]);
+    const b = el('button', 'badge'); b.append(el('span', 'pill p' + t.priority, PRI[t.priority]));
     b.type = 'button'; b.setAttribute('aria-label', '優先度 ' + PRI[t.priority] + '（タップで変更）');
     b.onclick = e => { e.stopPropagation(); mutate(() => { t.priority = t.priority % 3 + 1; t.updatedAt = nowIso(); }); };
     row.append(b);
@@ -121,6 +126,8 @@ function render() {
   if (tab !== 'all' && !data.lists.some(l => l.id === tab)) tab = 'all';
   renderTabs();
   document.querySelectorAll('#viewSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+  document.documentElement.dataset.density = density;
+  const dBtn = $('densityBtn'); if (dBtn) dBtn.setAttribute('aria-pressed', String(density === 'compact'));
   const list = $('list'); list.textContent = '';
   const mine = data.tasks.filter(t => tab === 'all' || t.listId === tab);
   const undone = mine.filter(t => !t.done);
@@ -188,6 +195,7 @@ $('detailBtn').onclick = () => {
   openSheet(null, newTask({ title }));
 };
 
+$('densityBtn').onclick = () => { density = density === 'compact' ? 'normal' : 'compact'; lsSet('tasklist.density', density); render(); };
 document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => { view = b.dataset.view; lsSet('tasklist.view', view); render(); });
 
 // ---------- voice input ----------
@@ -360,21 +368,37 @@ function renderRepeatOpts() {
   const box = $('repeatOpts'); box.textContent = '';
   const r = draft.repeat; if (!r) return;
   if (r.type === 'weekly') {
-    const chips = el('div', 'chips');
+    const setDays = ws => { r.weekdays = ws; renderRepeatOpts(); redrawRepeatSeg(); prefillDue(); };
+    const chips = el('div', 'chips wd');
     ['日', '月', '火', '水', '木', '金', '土'].forEach((l, i) => {
       const b = el('button', null, l); b.type = 'button';
       b.setAttribute('aria-pressed', String(r.weekdays.includes(i)));
-      b.onclick = () => {
-        r.weekdays = r.weekdays.includes(i) ? r.weekdays.filter(x => x !== i) : [...r.weekdays, i].sort();
-        b.setAttribute('aria-pressed', String(r.weekdays.includes(i)));
-        prefillDue();
-      };
+      b.onclick = () => setDays(r.weekdays.includes(i) ? r.weekdays.filter(x => x !== i) : [...r.weekdays, i].sort());
       chips.append(b);
     });
-    box.append(chips);
+    const presets = el('div', 'chips presets');
+    [['平日', [1, 2, 3, 4, 5]], ['土日', [0, 6]]].forEach(([l, ws]) => {
+      const b = el('button', null, l); b.type = 'button';
+      b.setAttribute('aria-pressed', String(r.weekdays.length === ws.length && ws.every(x => r.weekdays.includes(x))));
+      b.onclick = () => setDays([...ws]);
+      presets.append(b);
+    });
+    box.append(chips, presets);
   } else if (r.type === 'monthly') {
-    box.append(selectOf([...range(1, 31).map(d => [d, d + '日']), ['last', '月末']], r.day,
-      v => { r.day = v === 'last' ? 'last' : +v; prefillDue(); }, '日'));
+    const days = R.monthlyDays(r); r.days = days; delete r.day;
+    const grid = el('div', 'daygrid');
+    const toggleDay = v => {
+      r.days = R.monthlyDays({ days: days_().includes(v) ? days_().filter(x => x !== v) : [...days_(), v] });
+      renderRepeatOpts(); prefillDue();
+    };
+    const days_ = () => r.days;
+    range(1, 31).concat(['last']).forEach(d => {
+      const b = el('button', d === 'last' ? 'last' : null, d === 'last' ? '月末' : String(d)); b.type = 'button';
+      b.setAttribute('aria-pressed', String(r.days.includes(d)));
+      b.onclick = () => toggleDay(d);
+      grid.append(b);
+    });
+    box.append(grid);
   } else if (r.type === 'yearly') {
     box.append(selectOf(range(1, 12).map(m => [m, m + '月']), r.month, v => { r.month = +v; prefillDue(); }, '月'));
     box.append(selectOf(range(1, 31).map(d => [d, d + '日']), r.day, v => { r.day = +v; prefillDue(); }, '日'));
@@ -383,7 +407,7 @@ function renderRepeatOpts() {
 let dueAuto = false; // due value was prefilled (not typed by user)
 function prefillDue() {
   const r = draft.repeat;
-  if (!r || (r.type === 'weekly' && !r.weekdays.length)) return;
+  if (!r || (r.type === 'weekly' && !r.weekdays.length) || (r.type === 'monthly' && !R.monthlyDays(r).length)) return;
   if (!draft.dueDate || dueAuto) {
     draft.dueDate = R.firstOnOrAfter(r, R.todayStr()); dueAuto = true;
     $('fDue').value = draft.dueDate;
@@ -393,16 +417,23 @@ function setRepeatType(type) {
   const now = R.todayStr(), p = R.parseDate(now);
   if (type === 'none') draft.repeat = null;
   else if (type === 'daily') draft.repeat = { type };
-  else if (type === 'weekly') draft.repeat = { type, weekdays: [R.weekdayOf(now)] };
-  else if (type === 'monthly') draft.repeat = { type, day: p.d };
+  else if (type === 'weekly') {
+    const keep = draft.repeat && draft.repeat.type === 'weekly' && !R.isWeekdays(draft.repeat);
+    if (!keep) draft.repeat = { type, weekdays: [R.weekdayOf(now)] };
+  } else if (type === 'weekdays') draft.repeat = { type: 'weekly', weekdays: [1, 2, 3, 4, 5] };
+  else if (type === 'monthly') {
+    if (!(draft.repeat && draft.repeat.type === 'monthly')) draft.repeat = { type, days: [p.d] };
+  }
   else draft.repeat = { type, month: p.m, day: p.d };
   renderRepeatOpts(); prefillDue();
 }
-const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']];
+const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekdays', '平日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']];
+const repeatKind = () => { const r = draft.repeat; return !r ? 'none' : r.type === 'weekly' && R.isWeekdays(r) ? 'weekdays' : r.type; };
+const redrawRepeatSeg = () => segment($('fRepeat'), REPEAT_OPTS, repeatKind, setRepeatType);
 function drawSheet() {
   segment($('fList'), data.lists.map(l => [l.id, l.name]), () => draft.listId, v => draft.listId = v);
   segment($('fPriority'), [[1, '高'], [2, '中'], [3, '低']], () => draft.priority, v => draft.priority = v);
-  segment($('fRepeat'), REPEAT_OPTS, () => draft.repeat ? draft.repeat.type : 'none', setRepeatType);
+  redrawRepeatSeg();
   renderRepeatOpts();
 }
 function openSheet(task, fresh) {
@@ -435,6 +466,7 @@ $('sheetForm').onsubmit = e => {
   const title = $('fTitle').value.trim();
   if (!title) { $('fTitle').focus(); return; }
   if (draft.repeat && draft.repeat.type === 'weekly' && !draft.repeat.weekdays.length) { alert('曜日を選んでください'); return; }
+  if (draft.repeat && draft.repeat.type === 'monthly' && !R.monthlyDays(draft.repeat).length) { alert('日を選んでください'); return; }
   draft.title = title; draft.dueDate = $('fDue').value || null; draft.note = $('fNote').value.trim().slice(0, 2000);
   mutate(() => {
     const n = nowIso();
@@ -466,6 +498,9 @@ maybeNotify();
 const listSheet = $('listSheet');
 function drawListSheet() {
   const box = $('listRows'); box.textContent = '';
+  $('listCount').textContent = String(data.lists.length);
+  $('listMinus').disabled = data.lists.length <= 1;
+  $('listPlus').disabled = data.lists.length >= L.MAX_LISTS;
   data.lists.forEach(l => {
     const row = el('div', 'list-row');
     const inp = el('input'); inp.type = 'text'; inp.value = l.name; inp.maxLength = L.MAX_LIST_NAME;
@@ -483,10 +518,10 @@ function drawListSheet() {
     row.append(inp, del); box.append(row);
   });
 }
-function deleteList(id) {
+function deleteList(id, msg) {
   if (data.lists.length <= 1) return;
   const n = data.tasks.filter(t => t.listId === id).length;
-  if (n && !confirm(`このリストのタスク ${n}件 も一緒に削除されます。よろしいですか？`)) return;
+  if (n && !confirm(msg ? msg(n) : `このリストのタスク ${n}件 も一緒に削除されます。よろしいですか？`)) return;
   mutate(() => {
     data.lists = data.lists.filter(l => l.id !== id);
     data.tasks = data.tasks.filter(t => t.listId !== id);
@@ -497,11 +532,17 @@ function deleteList(id) {
 // A modal dialog makes the rest of the page inert, so the toast lives inside it while it is open.
 function openListSheet() { hideToast(); drawListSheet(); listSheet.append($('toast')); listSheet.showModal(); }
 listSheet.addEventListener('close', () => { hideToast(); document.body.append($('toast')); });
-$('listAdd').onclick = () => {
+$('listPlus').onclick = () => {
+  if (data.lists.length >= L.MAX_LISTS) return;
   data.lists.push({ id: uid(), name: L.nextListName(data.lists) });
   save(); render(); drawListSheet();
   const inputs = $('listRows').querySelectorAll('input'); const last = inputs[inputs.length - 1];
-  last.scrollIntoView({ block: 'nearest' }); last.select();
+  last.scrollIntoView({ block: 'nearest' });
+};
+$('listMinus').onclick = () => {
+  if (data.lists.length <= 1) return;
+  const last = data.lists[data.lists.length - 1];
+  deleteList(last.id, n => `最後のリスト「${last.name}」とタスク ${n} 件を削除しますか？`);
 };
 $('listClose').onclick = () => listSheet.close();
 listSheet.addEventListener('click', e => { if (e.target === listSheet) listSheet.close(); });

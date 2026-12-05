@@ -30,6 +30,7 @@
       <button type="button" data-view="priority" aria-pressed="true">優先度別</button>
       <button type="button" data-view="repeat" aria-pressed="false">繰り返し別</button>
     </div>
+    <button type="button" id="densityBtn" class="chip-btn" aria-pressed="true">詰めて表示</button>
   </div>
   <div id="banner" class="banner" hidden>
     <span>バックアップを書き出しましょう</span>
@@ -80,8 +81,13 @@
 </dialog>
 <dialog id="listSheet" class="sheet">
   <h2>リストの管理</h2>
+  <div class="stepper-row"><span id="listCountLabel">リストの数</span>
+    <div class="stepper" role="group" aria-labelledby="listCountLabel">
+      <button type="button" id="listMinus" class="btn" aria-label="リストを1つ減らす">−</button>
+      <output id="listCount" aria-live="polite">3</output>
+      <button type="button" id="listPlus" class="btn" aria-label="リストを1つ増やす">＋</button>
+    </div></div>
   <div id="listRows" class="list-rows"></div>
-  <button type="button" id="listAdd" class="btn add-list">＋ リストを追加</button>
   <div class="actions"><button type="button" id="listClose" class="btn primary">閉じる</button></div>
 </dialog>
 <input type="file" id="importFile" accept="application/json,.json" hidden>

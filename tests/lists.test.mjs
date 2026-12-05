@@ -43,7 +43,7 @@ t('v2 passes through; orphan listId goes to first list; note kept', () => {
 });
 t('v2 with no lists gets defaults', () => {
   const m = L.migrate({ version: 2, lists: [], tasks: [{ id: '1', title: 'a', listId: 'q' }] });
-  assert.equal(m.lists.length, 2); assert.equal(m.tasks[0].listId, m.lists[0].id);
+  assert.equal(m.lists.length, 3); assert.equal(m.tasks[0].listId, m.lists[0].id);
 });
 t('garbage returns null', () => {
   assert.equal(L.migrate(null), null);
@@ -51,7 +51,7 @@ t('garbage returns null', () => {
   assert.equal(L.migrate({ version: 1 }), null);
 });
 t('nextListName', () => {
-  assert.equal(L.nextListName(L.defaultLists()), 'タスクC');
+  assert.equal(L.nextListName(L.defaultLists()), 'タスクD');
   assert.equal(L.nextListName([{ name: 'タスクA' }, { name: '仕事' }]), 'タスクB');
   assert.equal(L.nextListName([{ name: 'タスクA' }, { name: 'タスクB' }, { name: 'タスクC' }]), 'タスクD');
 });
@@ -59,6 +59,23 @@ t('cleanListName', () => {
   assert.equal(L.cleanListName('  ab  '), 'ab');
   assert.equal(L.cleanListName('あ'.repeat(30)).length, 20);
   assert.equal(L.cleanListName('   '), '');
+});
+t('fresh defaults are A/B/C', () => {
+  assert.deepEqual(L.emptyData().lists.map(l => l.name), ['タスクA', 'タスクB', 'タスクC']);
+});
+t('existing v2 with two lists is not given a C', () => {
+  const m = L.migrate({ version: 2, lists: [{ id: 'x', name: '仕事' }, { id: 'y', name: '私用' }], tasks: [] });
+  assert.deepEqual(m.lists.map(l => l.name), ['仕事', '私用']);
+});
+t('migrate normalises old monthly day -> days', () => {
+  const m = L.migrate({ version: 2, lists: [{ id: 'x', name: 'a' }], tasks: [
+    { id: '1', title: 't', listId: 'x', repeat: { type: 'monthly', day: 25 } },
+    { id: '2', title: 'u', listId: 'x', repeat: { type: 'monthly', day: 'last' } },
+    { id: '3', title: 'v', listId: 'x', repeat: { type: 'monthly', days: [1, 'last'] } }] });
+  assert.deepEqual(m.tasks.map(t => t.repeat), [{ type: 'monthly', days: [25] }, { type: 'monthly', days: ['last'] }, { type: 'monthly', days: [1, 'last'] }]);
+});
+t('nextListName fills a gap', () => {
+  assert.equal(L.nextListName([{ name: 'タスクA' }, { name: 'タスクC' }]), 'タスクB');
 });
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

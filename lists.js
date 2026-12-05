@@ -1,10 +1,22 @@
 // Pure data helpers: list defaults, migration (v1 -> v2), naming. No DOM access.
+import { monthlyDays } from './recur.js';
 export const MAX_LIST_NAME = 20;
+export const MAX_LISTS = 10;
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 export function defaultLists() {
-  return [{ id: 'list-a', name: 'タスクA' }, { id: 'list-b', name: 'タスクB' }];
+  return [{ id: 'list-a', name: 'タスクA' }, { id: 'list-b', name: 'タスクB' }, { id: 'list-c', name: 'タスクC' }];
 }
+// Lists a v1 upgrade produces (v1 only ever had two categories).
+function v1Lists() { return defaultLists().slice(0, 2); }
+
+// Old monthly {day:X} -> {days:[X]}. Other repeats pass through untouched.
+export function normalizeRepeat(r) {
+  if (!r || r.type !== 'monthly') return r;
+  const { day, ...rest } = r;
+  return { ...rest, days: monthlyDays(r) };
+}
+const fixTask = t => (t && t.repeat ? { ...t, repeat: normalizeRepeat(t.repeat) } : t);
 export function emptyData() {
   return { version: 2, lists: defaultLists(), tasks: [], lastExportAt: null };
 }
@@ -27,10 +39,10 @@ export function migrate(d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.tasks)) return null;
   const lastExportAt = d.lastExportAt || null;
   if (d.version === 1) {
-    const [a, b] = defaultLists();
+    const [a, b] = v1Lists();
     const tasks = d.tasks.map(t => {
       const { category, ...rest } = t;
-      return { note: '', ...rest, listId: category === 'private' ? b.id : a.id };
+      return fixTask({ note: '', ...rest, listId: category === 'private' ? b.id : a.id });
     });
     return { version: 2, lists: [a, b], tasks, lastExportAt };
   }
@@ -40,7 +52,7 @@ export function migrate(d) {
       .map(l => ({ id: l.id, name: cleanListName(l.name) || 'タスク' }));
     if (!lists.length) lists = defaultLists();
     const ids = new Set(lists.map(l => l.id));
-    const tasks = d.tasks.map(t => ({ note: '', ...t, listId: ids.has(t.listId) ? t.listId : lists[0].id }));
+    const tasks = d.tasks.map(t => fixTask({ note: '', ...t, listId: ids.has(t.listId) ? t.listId : lists[0].id }));
     return { version: 2, lists, tasks, lastExportAt };
   }
   return null;

@@ -25,6 +25,17 @@ export function addDays(s, n) {
   return fmt(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
 }
 
+// Accepts {days:[...]} or the legacy {day:X}. Numbers ascending, "last" at the end, deduped.
+export function monthlyDays(r) {
+  const raw = Array.isArray(r.days) ? r.days : (r.day != null ? [r.day] : []);
+  const nums = [...new Set(raw.filter(x => x !== 'last').map(Number).filter(n => n >= 1 && n <= 31))].sort((a, b) => a - b);
+  return raw.includes('last') ? [...nums, 'last'] : nums;
+}
+export function isWeekdays(r) {
+  const w = r && r.type === 'weekly' && Array.isArray(r.weekdays) ? [...new Set(r.weekdays)].sort() : [];
+  return w.length === 5 && w.every((x, i) => x === i + 1);
+}
+
 function monthlyDay(y, m, day) {
   const dim = daysInMonth(y, m);
   return day === 'last' ? dim : Math.min(day, dim);
@@ -47,10 +58,14 @@ export function nextDue(repeat, dueDate, today) {
       return addDays(start, 7);
     }
     case 'monthly': {
-      const c = fmt(y, m, monthlyDay(y, m, repeat.day));
-      if (compareDates(c, start) > 0) return c;
+      const days = monthlyDays(repeat);
+      if (!days.length) days.push(d);
       const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
-      return fmt(ny, nm, monthlyDay(ny, nm, repeat.day));
+      const cands = [
+        ...days.map(x => fmt(y, m, monthlyDay(y, m, x))),
+        ...days.map(x => fmt(ny, nm, monthlyDay(ny, nm, x))),
+      ].filter(c => compareDates(c, start) > 0).sort();
+      return cands[0];
     }
     case 'yearly': {
       const c = fmt(y, repeat.month, Math.min(repeat.day, daysInMonth(y, repeat.month)));
@@ -94,10 +109,16 @@ export function repeatLabel(repeat) {
   switch (repeat.type) {
     case 'daily': return '毎日';
     case 'weekly': {
+      if (isWeekdays(repeat)) return '平日（月〜金）';
       const days = [...(repeat.weekdays || [])].sort((a, b) => a - b).map(i => WD[i]);
       return '毎週 ' + days.join('・');
     }
-    case 'monthly': return repeat.day === 'last' ? '毎月末' : `毎月${repeat.day}日`;
+    case 'monthly': {
+      const ds = monthlyDays(repeat), nums = ds.filter(x => x !== 'last');
+      const hasLast = ds.includes('last');
+      if (!nums.length) return '毎月 末日';
+      return '毎月 ' + nums.join('・') + '日' + (hasLast ? '・末日' : '');
+    }
     case 'yearly': return `毎年${repeat.month}/${repeat.day}`;
   }
   return '';
@@ -119,7 +140,7 @@ export function googleCalendarUrl(task, today = todayStr()) {
     else if (r.type === 'weekly') {
       const days = [...(r.weekdays || [])].sort((a, b) => a - b).map(i => RR_DAYS[i]);
       rule = 'FREQ=WEEKLY' + (days.length ? ';BYDAY=' + days.join(',') : '');
-    } else if (r.type === 'monthly') rule = 'FREQ=MONTHLY;BYMONTHDAY=' + (r.day === 'last' ? -1 : r.day);
+    } else if (r.type === 'monthly') rule = 'FREQ=MONTHLY;BYMONTHDAY=' + monthlyDays(r).map(x => x === 'last' ? -1 : x).join(',');
     else if (r.type === 'yearly') rule = `FREQ=YEARLY;BYMONTH=${r.month};BYMONTHDAY=${r.day}`;
     if (rule) parts.push('recur=' + encodeURIComponent('RRULE:' + rule));
   }
