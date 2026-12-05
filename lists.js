@@ -1,5 +1,6 @@
 // Pure data helpers: list defaults, migration (v1 -> v2), naming. No DOM access.
 import { monthlyDays } from './recur.js';
+import { exampleRoutine, normaliseRoutines } from './routines.js';
 export const MAX_LIST_NAME = 20;
 export const MAX_LISTS = 10;
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -18,7 +19,8 @@ export function normalizeRepeat(r) {
 }
 const fixTask = t => (t && t.repeat ? { ...t, repeat: normalizeRepeat(t.repeat) } : t);
 export function emptyData() {
-  return { version: 2, lists: defaultLists(), tasks: [], lastExportAt: null };
+  const lists = defaultLists();
+  return { version: 2, lists, tasks: [], lastExportAt: null, routines: [exampleRoutine(lists[0].id)], routinesSeeded: true };
 }
 
 // Next free "タスクC" style name (first letter not already used as a name).
@@ -33,6 +35,13 @@ export function cleanListName(s) {
   return String(s == null ? '' : s).trim().slice(0, MAX_LIST_NAME);
 }
 
+// routines: missing -> one example routine, once (routinesSeeded stops it coming back after deletion).
+function withRoutines(d, out) {
+  if (Array.isArray(d.routines)) return { ...out, routines: normaliseRoutines(d.routines, out.lists), routinesSeeded: true };
+  if (d.routinesSeeded) return { ...out, routines: [], routinesSeeded: true };
+  return { ...out, routines: [exampleRoutine(out.lists[0].id)], routinesSeeded: true };
+}
+
 // Accepts v1 or v2 data (or garbage). Returns v2 data or null if not recognisable.
 // Never drops tasks: unknown listId falls back to the first list.
 export function migrate(d) {
@@ -44,7 +53,7 @@ export function migrate(d) {
       const { category, ...rest } = t;
       return fixTask({ note: '', ...rest, listId: category === 'private' ? b.id : a.id });
     });
-    return { version: 2, lists: [a, b], tasks, lastExportAt };
+    return withRoutines(d, { version: 2, lists: [a, b], tasks, lastExportAt });
   }
   if (d.version === 2 && Array.isArray(d.lists)) {
     const seen = new Set();
@@ -53,7 +62,7 @@ export function migrate(d) {
     if (!lists.length) lists = defaultLists();
     const ids = new Set(lists.map(l => l.id));
     const tasks = d.tasks.map(t => fixTask({ note: '', ...t, listId: ids.has(t.listId) ? t.listId : lists[0].id }));
-    return { version: 2, lists, tasks, lastExportAt };
+    return withRoutines(d, { version: 2, lists, tasks, lastExportAt });
   }
   return null;
 }

@@ -1,5 +1,6 @@
 import * as R from './recur.js';
 import * as L from './lists.js';
+import * as RT from './routines.js';
 
 const KEY = 'tasklist.v1';
 const $ = id => document.getElementById(id);
@@ -39,7 +40,7 @@ function newTask(over) {
 // ---------- undo / toast ----------
 let snapshot = null, toastTimer = null;
 function mutate(fn, msg) {
-  snapshot = JSON.stringify({ lists: data.lists, tasks: data.tasks });
+  snapshot = JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines });
   fn();
   save(); render();
   if (msg) showToast(msg);
@@ -54,9 +55,9 @@ function showToast(msg, undoable = true) {
 function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
   if (snapshot) {
-    const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; snapshot = null;
+    const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; data.routines = s.routines || []; snapshot = null;
     if (!data.lists.some(l => l.id === tab)) tab = 'all';
-    save(); render(); if (listSheet.open) drawListSheet();
+    save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet();
   }
   hideToast();
 };
@@ -82,7 +83,7 @@ function taskRow(t) {
     meta.append(el('span', st, lab));
   }
   if (t.repeat) meta.append(el('span', null, '↻ ' + R.repeatLabel(t.repeat)));
-  if (tab === 'all') meta.append(el('span', 'tag', listName(t.listId)));
+  if (tab === 'all' && listName(t.listId)) { const tg = el('span', 'tag', listName(t.listId)); tg.title = listName(t.listId); meta.append(tg); }
   if (meta.children.length) body.append(meta);
   if (t.note) {
     body.append(el('div', 'note', '📝 ' + t.note.replace(/\s+/g, ' ')));
@@ -307,6 +308,7 @@ $('importFile').onchange = async e => {
       data.lists = m.lists;
       data.tasks = m.tasks.map(t => ({ repeat: null, doneAt: null, createdAt: n, updatedAt: n, ...t }));
       data.lastExportAt = m.lastExportAt;
+      data.routines = m.routines; data.routinesSeeded = true;
     });
   } catch (err) { alert('読み込めませんでした。ファイルの形式が正しくありません。'); }
 };
@@ -546,3 +548,91 @@ $('listMinus').onclick = () => {
 };
 $('listClose').onclick = () => listSheet.close();
 listSheet.addEventListener('click', e => { if (e.target === listSheet) listSheet.close(); });
+
+// ---------- routines (ルーティン) ----------
+const routineSheet = $('routineSheet');
+let rDraft = null; // { id|null, name, listId, steps: [string] }
+let rFocus = -1;
+function closeRoutineSheet() { document.body.append($('toast')); routineSheet.close(); }
+function showRoutineView(edit) { $('routineList').hidden = edit; $('routineEdit').hidden = !edit; routineSheet.scrollTop = 0; }
+function drawRoutineSheet() {
+  const box = $('routineCards'); box.textContent = '';
+  if (!data.routines.length) box.append(el('p', 'empty', 'ルーティンはまだありません。'));
+  data.routines.forEach(r => {
+    const card = el('div', 'routine-card');
+    card.append(el('div', 'rname', r.name));
+    card.append(el('div', 'rmeta', `${listName(RT.routineListId(r, data.lists))} ・ ${r.steps.length}手順`));
+    const acts = el('div', 'actions');
+    const add = el('button', 'btn primary', '今日のタスクに追加'); add.type = 'button';
+    add.onclick = () => runRoutine(r.id);
+    const ed = el('button', 'btn', '編集'); ed.type = 'button';
+    ed.setAttribute('aria-label', r.name + ' を編集'); ed.onclick = () => editRoutine(r);
+    acts.append(add, ed); card.append(acts); box.append(card);
+  });
+}
+function runRoutine(id) {
+  const r = data.routines.find(x => x.id === id); if (!r) return;
+  const mk = over => newTask(over);
+  const created = RT.expandRoutine(r, data.lists, data.tasks, R.todayStr(), mk);
+  closeRoutineSheet();
+  if (!created.length) { showToast(`「${r.name}」は追加済みです（0件追加）`, false); return; }
+  mutate(() => { data.tasks.push(...created); }, `「${r.name}」を${created.length}件追加しました`);
+}
+function editRoutine(r) {
+  rDraft = r ? { id: r.id, name: r.name, listId: RT.routineListId(r, data.lists), steps: [...r.steps] }
+             : { id: null, name: '', listId: data.lists[0].id, steps: [''] };
+  $('routineEditTitle').textContent = r ? 'ルーティンの編集' : 'ルーティンを作る';
+  $('rName').value = rDraft.name;
+  $('rDelWrap').hidden = !r;
+  segment($('rList'), data.lists.map(l => [l.id, l.name]), () => rDraft.listId, v => rDraft.listId = v);
+  rFocus = r ? -1 : 0;
+  drawSteps(); showRoutineView(true);
+  if (!r) $('rName').focus();
+}
+function drawSteps() {
+  const box = $('rSteps'); box.textContent = '';
+  const st = rDraft.steps;
+  st.forEach((txt, i) => {
+    const row = el('div', 'step-row');
+    const inp = el('input'); inp.type = 'text'; inp.value = txt; inp.maxLength = RT.MAX_STEP_LEN;
+    inp.setAttribute('aria-label', `手順 ${i + 1}`); inp.placeholder = `手順 ${i + 1}`;
+    inp.enterKeyHint = 'next';
+    inp.oninput = () => { st[i] = inp.value; };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); st.splice(i + 1, 0, ''); rFocus = i + 1; drawSteps(); }
+    };
+    const mv = (label, aria, to) => {
+      const b = el('button', 'btn', label); b.type = 'button'; b.setAttribute('aria-label', `手順 ${i + 1} を${aria}`);
+      b.disabled = to < 0 || to >= st.length;
+      b.onclick = () => { [st[i], st[to]] = [st[to], st[i]]; rFocus = -1; drawSteps(); };
+      return b;
+    };
+    const del = el('button', 'btn danger del', '削除'); del.type = 'button'; del.setAttribute('aria-label', `手順 ${i + 1} を削除`);
+    del.onclick = () => { st.splice(i, 1); rFocus = -1; drawSteps(); };
+    row.append(inp, mv('↑', '上へ', i - 1), mv('↓', '下へ', i + 1), del);
+    box.append(row);
+  });
+  if (rFocus >= 0) { const inp = box.querySelectorAll('input')[rFocus]; if (inp) { inp.focus(); inp.scrollIntoView({ block: 'nearest' }); } }
+  rFocus = -1;
+}
+$('rAddStep').onclick = () => { rDraft.steps.push(''); rFocus = rDraft.steps.length - 1; drawSteps(); };
+$('routineBtn').onclick = () => { hideToast(); drawRoutineSheet(); showRoutineView(false); routineSheet.append($('toast')); routineSheet.showModal(); };
+$('routineNew').onclick = () => editRoutine(null);
+$('routineClose').onclick = closeRoutineSheet;
+$('rCancel').onclick = () => { showRoutineView(false); };
+routineSheet.addEventListener('close', () => { document.body.append($('toast')); });
+routineSheet.addEventListener('click', e => { if (e.target === routineSheet) closeRoutineSheet(); });
+$('routineEdit').onsubmit = e => {
+  e.preventDefault();
+  const r = RT.normaliseRoutine({ id: rDraft.id || uid(), name: $('rName').value, listId: rDraft.listId, steps: rDraft.steps }, data.lists);
+  mutate(() => {
+    const i = data.routines.findIndex(x => x.id === r.id);
+    if (i >= 0) data.routines[i] = r; else data.routines.push(r);
+  });
+  drawRoutineSheet(); showRoutineView(false);
+};
+$('rDelete').onclick = () => {
+  const id = rDraft.id;
+  mutate(() => { data.routines = data.routines.filter(x => x.id !== id); }, 'ルーティンを削除しました');
+  drawRoutineSheet(); showRoutineView(false);
+};

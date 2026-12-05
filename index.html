@@ -14,6 +14,7 @@
 <div id="app">
   <header class="top">
     <h1>タスク</h1>
+    <button id="routineBtn" class="btn small top-btn" type="button">▶ ルーティン</button>
     <button id="menuBtn" class="icon-btn" aria-label="メニュー" aria-haspopup="true" aria-expanded="false">⋯</button>
     <div id="menu" class="menu" hidden>
       <button data-act="export">書き出し（バックアップ）</button>
@@ -89,6 +90,26 @@
     </div></div>
   <div id="listRows" class="list-rows"></div>
   <div class="actions"><button type="button" id="listClose" class="btn primary">閉じる</button></div>
+</dialog>
+<dialog id="routineSheet" class="sheet">
+  <div id="routineList">
+    <h2>ルーティン</h2>
+    <div id="routineCards" class="routine-cards"></div>
+    <button type="button" id="routineNew" class="btn add-list">＋ ルーティンを作る</button>
+    <div class="actions"><button type="button" id="routineClose" class="btn">閉じる</button></div>
+  </div>
+  <form id="routineEdit" hidden>
+    <h2 id="routineEditTitle">ルーティンの編集</h2>
+    <label class="field"><span>名前</span><input id="rName" type="text" maxlength="30" placeholder="ルーティン"></label>
+    <div class="field"><span>リスト</span><div class="seg" id="rList"></div></div>
+    <div class="field"><span>手順</span><div id="rSteps" class="step-rows"></div>
+      <button type="button" id="rAddStep" class="btn add-list">＋ 手順を追加</button></div>
+    <div class="actions">
+      <button type="button" id="rCancel" class="btn">キャンセル</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+    <div class="actions edit-only" id="rDelWrap"><button type="button" id="rDelete" class="btn danger">ルーティンを削除</button></div>
+  </form>
 </dialog>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <script type="module" src="app.js"></script>
