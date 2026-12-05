@@ -25,13 +25,9 @@
     </div>
   </header>
   <nav id="tabs" class="tabs" role="tablist" aria-label="リスト"></nav>
-  <div id="ovBanner" class="banner ov" hidden>
-    <span id="ovText"></span>
-    <div class="ov-btns">
-      <button id="ovTomorrow" class="btn small" type="button">すべて明日へ</button>
-      <button id="ovToday" class="btn small" type="button">今日にする</button>
-      <button id="ovClose" class="btn small" type="button">閉じる</button>
-    </div>
+  <div id="hint" class="banner hint" hidden>
+    <span>横スライドで完了／長押しで削除／□で複数選択</span>
+    <button id="hintClose" class="icon-btn small" type="button" aria-label="ヒントを閉じる">×</button>
   </div>
   <div class="viewbar" role="group" aria-label="表示切替">
     <span class="viewlabel">表示：</span>
@@ -63,7 +59,10 @@
 
 <dialog id="sheet" class="sheet">
   <form id="sheetForm" method="dialog">
-    <h2 id="sheetTitle">タスクの詳細</h2>
+    <div class="sheet-head">
+      <h2 id="sheetTitle">タスクの詳細</h2>
+      <button type="button" id="delTop" class="btn danger del-top" hidden aria-label="このタスクを削除">🗑 削除</button>
+    </div>
     <label class="field"><span>タイトル</span>
       <input id="fTitle" type="text" required maxlength="300"></label>
     <div class="field"><span>メモ</span>
@@ -84,9 +83,21 @@
     </div>
     <div class="actions edit-only" id="editActions">
       <button type="button" id="gcalBtn" class="btn">Googleカレンダーに登録</button>
-      <button type="button" id="delBtn" class="btn danger">削除</button>
     </div>
   </form>
+</dialog>
+<div id="bulkBar" class="bulkbar" hidden>
+  <button type="button" id="bulkClear" class="btn" aria-label="選択を解除">✕</button>
+  <output id="bulkCount" class="bulk-count" aria-live="polite">0</output>
+  <button type="button" id="bulkDone" class="btn primary">完了</button>
+  <button type="button" id="bulkMove" class="btn">移動</button>
+  <button type="button" id="bulkDue" class="btn">期限</button>
+  <button type="button" id="bulkDel" class="btn danger">削除</button>
+</div>
+<dialog id="bulkSheet" class="sheet">
+  <h2 id="bulkTitle"></h2>
+  <div id="bulkBody"></div>
+  <div class="actions"><button type="button" id="bulkClose" class="btn">閉じる</button></div>
 </dialog>
 <dialog id="sortSheet" class="sheet">
   <h2>振り分け</h2>

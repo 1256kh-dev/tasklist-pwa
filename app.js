@@ -66,16 +66,19 @@ $('toastUndo').onclick = () => {
 };
 
 // ---------- render ----------
+const selected = new Set();
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 function taskRow(t, opts = {}) {
   const row = el('div', 'task' + (t.done ? ' done' : ''));
-  // The whole left column is the <label>, so tapping anywhere in it toggles the checkbox.
-  const chkWrap = el('label', 'check');
-  const chk = el('input'); chk.type = 'checkbox'; chk.checked = t.done;
-  chk.setAttribute('aria-label', (t.done ? '未完了に戻す: ' : '完了にする: ') + t.title);
-  chk.onchange = () => toggle(t.id);
-  chkWrap.append(chk);
+  // A real <button> (not a styled checkbox input): reliable tap target on Android, >=44px hit area.
+  const sel = selected.has(t.id);
+  if (sel) row.classList.add('sel');
+  const chkWrap = el('button', 'check' + (sel ? ' on' : '')); chkWrap.type = 'button';
+  chkWrap.setAttribute('role', 'checkbox'); chkWrap.setAttribute('aria-checked', String(sel));
+  chkWrap.setAttribute('aria-label', '選択: ' + t.title);
+  chkWrap.append(el('span', 'box'));
+  chkWrap.onclick = () => { if (selected.has(t.id)) selected.delete(t.id); else selected.add(t.id); render(); };
   const body = el('div', 'body');
   body.setAttribute('role', 'button'); body.tabIndex = 0;
   body.append(el('div', 'title', t.title));
@@ -83,7 +86,7 @@ function taskRow(t, opts = {}) {
   const st = t.dueDate ? R.dueStatus(t.dueDate, today) : 'none';
   if (t.dueDate) {
     const p = t.dueDate.split('-');
-    meta.append(el('span', st, st === 'today' ? '今日' : `${+p[1]}/${+p[2]}`));
+    meta.append(el('span', st + (t.carried ? ' carried' : ''), st === 'today' ? '今日' : `${+p[1]}/${+p[2]}`));
   }
   if (t.repeat) { const rp = el('span', 'rep', '↻'); rp.setAttribute('aria-label', R.repeatLabel(t.repeat)); meta.append(rp); }
   if (tab === 'all') { const nm = t.listId == null ? '受信箱' : listName(t.listId); if (nm) { const tg = el('span', 'tag' + (t.listId == null ? ' inbox' : ''), nm); tg.title = nm; meta.append(tg); } }
@@ -120,14 +123,74 @@ function taskRow(t, opts = {}) {
     sb.onclick = e => { e.stopPropagation(); openSortSheet(t.id); };
     row.append(sb);
   }
-  if (opts.postpone && !t.done && !(inboxRow && density === 'compact')) {
-    const pb = el('button', 'rowact pp', '→'); pb.type = 'button';
-    pb.setAttribute('aria-label', '明日へ: ' + t.title);
-    pb.onclick = e => { e.stopPropagation(); postponeTasks([t], '明日に回しました'); };
-    row.append(pb);
-  }
-  return row;
+  return swipeWrap(row, t);
 }
+
+// ---------- swipe = complete, long-press = delete ----------
+function deleteTask(id) {
+  if (!data.tasks.some(x => x.id === id)) return;
+  mutate(() => { data.tasks = data.tasks.filter(x => x.id !== id); }, '削除しました');
+}
+let swipeBlockUntil = 0;
+function swipeWrap(row, t) {
+  const wrap = el('div', 'swrow');
+  const bg = el('div', 'swbg', t.done ? '↩ 未完了' : '✓ 完了'); bg.setAttribute('aria-hidden', 'true');
+  const bg2 = el('div', 'swbg l', t.done ? '↩ 未完了' : '✓ 完了'); bg2.setAttribute('aria-hidden', 'true');
+  wrap.append(bg, bg2, row);
+  row.classList.add('swfg');
+  // A swipe or long-press must not also toggle the checkbox / open the sheet.
+  wrap.addEventListener('click', e => { if (Date.now() < swipeBlockUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+  wrap.addEventListener('contextmenu', e => e.preventDefault());
+  let sx = 0, sy = 0, dx = 0, mode = null, pid = null, t0 = 0, lp = null, w = 1;
+  const clearLp = () => { clearTimeout(lp); lp = null; };
+  const setX = (x, anim) => {
+    row.style.transition = anim ? 'transform .18s ease-out' : 'none'; row.style.transform = x ? `translateX(${x}px)` : '';
+    const o = Math.min(1, Math.abs(x) / 40); bg.style.opacity = x < 0 ? o : 0; bg2.style.opacity = x > 0 ? o : 0;
+  };
+  wrap.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('.rowact, .assign')) return;
+    const onChk = !!e.target.closest('.check');
+    pid = e.pointerId; sx = e.clientX; sy = e.clientY; dx = 0; mode = null; t0 = performance.now(); w = wrap.offsetWidth || 1;
+    clearLp();
+    if (!onChk) lp = setTimeout(() => {
+      lp = null; if (mode) return; mode = 'press'; swipeBlockUntil = Date.now() + 700;
+      try { navigator.vibrate && navigator.vibrate(20); } catch (_) {}
+      deleteTask(t.id);
+    }, 500);
+  });
+  wrap.addEventListener('pointermove', e => {
+    if (e.pointerId !== pid || mode === 'press') return;
+    const mx = e.clientX - sx, my = e.clientY - sy;
+    if (!mode) {
+      if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) { mode = 'swipe'; clearLp(); try { wrap.setPointerCapture(pid); } catch (_) {} }
+      else if (Math.abs(my) > 10 || Math.abs(mx) > 10) { mode = 'scroll'; clearLp(); return; }
+      else return;
+    }
+    if (mode !== 'swipe') return;
+    dx = mx;
+    setX(dx, false);
+  });
+  const end = e => {
+    if (e.pointerId !== pid) return;
+    clearLp(); const m = mode; pid = null; mode = null;
+    if (m !== 'swipe') return;
+    swipeBlockUntil = Date.now() + 400;
+    const dt = Math.max(1, performance.now() - t0), vel = Math.abs(dx) / dt;
+    if (e.type !== 'pointercancel' && (Math.abs(dx) > Math.max(90, w * 0.35) || (vel > 0.6 && Math.abs(dx) > 60))) {
+      setX(dx < 0 ? -w : w, true);
+      setTimeout(() => toggle(t.id), 150);
+    } else setX(0, true);
+  };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+  return wrap;
+}
+// first-run tip
+function updateHint() {
+  $('hint').hidden = !(data.tasks.length >= 1 && lsGet('tasklist.swipeHint') !== '1');
+}
+$('hintClose').onclick = () => { lsSet('tasklist.swipeHint', '1'); updateHint(); };
 
 function section(title, tasks, opts = {}) {
   const s = el('section');
@@ -148,7 +211,7 @@ function renderTabs() {
   [{ id: 'all', name: 'すべて' }, { id: 'inbox', name: ic ? `受信箱 (${ic})` : '受信箱' }, ...data.lists].forEach(l => {
     const b = el('button', null, l.name); b.type = 'button'; b.setAttribute('role', 'tab');
     b.dataset.tab = l.id; b.setAttribute('aria-selected', String(l.id === tab));
-    b.onclick = () => { tab = l.id; lsSet('tasklist.tab', tab); render(); };
+    b.onclick = () => { tab = l.id; selected.clear(); lsSet('tasklist.tab', tab); render(); };
     nav.append(b);
   });
   const sel = nav.querySelector('[aria-selected="true"]');
@@ -163,6 +226,7 @@ function render() {
   document.documentElement.dataset.density = density;
   const dBtn = $('densityBtn'); if (dBtn) dBtn.setAttribute('aria-pressed', String(density === 'compact'));
   const list = $('list'); list.textContent = '';
+  for (const id of [...selected]) if (!data.tasks.some(x => x.id === id)) selected.delete(id);
   const mine = data.tasks.filter(t => tab === 'all' || (tab === 'inbox' ? t.listId == null : t.listId === tab));
   const undone = mine.filter(t => !t.done);
   const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
@@ -184,13 +248,7 @@ function render() {
     });
   } else {
     if (urgent.length) {
-      const all = el('button', 'btn small sec-act', `すべて明日へ (${urgent.length})`); all.type = 'button';
-      all.onclick = () => {
-        const n = urgent.length;
-        if (n >= 5 && !confirm(`${n}件をすべて明日に回しますか？`)) return;
-        postponeTasks(urgent, `${n}件を明日に回しました`);
-      };
-      list.append(section(`今日・期限切れ (${urgent.length})`, urgent, { action: all, row: { postpone: true } }));
+      list.append(section(`今日・期限切れ (${urgent.length})`, urgent));
     }
     [1, 2, 3].forEach(p => {
       const ts = rest.filter(t => t.priority === p).sort(byDue);
@@ -205,32 +263,79 @@ function render() {
   if (doneOpen && done.length) { const c = el('div', 'card'); done.forEach(t => c.append(taskRow(t))); ds.append(c); }
   list.append(ds);
   updateBanner();
-  updateOvBanner();
+  updateHint();
+  updateBulk();
 }
 
 // ---------- actions ----------
+function toggleIn(t) {
+  const n = nowIso();
+  if (t.done) { t.done = false; t.doneAt = null; t.updatedAt = n; }
+  else if (t.repeat) {
+    data.tasks.push({ ...t, id: uid(), repeat: null, done: true, doneAt: n, updatedAt: n, carried: undefined });
+    t.dueDate = R.nextDue(t.repeat, t.dueDate, R.todayStr()); t.updatedAt = n;
+  } else { t.done = true; t.doneAt = n; t.updatedAt = n; }
+  delete t.carried; delete t.carriedFrom;
+}
 function toggle(id) {
   const t = data.tasks.find(x => x.id === id); if (!t) return;
-  if (t.done) {
-    mutate(() => { t.done = false; t.doneAt = null; t.updatedAt = nowIso(); });
-  } else if (t.repeat) {
-    mutate(() => {
-      const n = nowIso();
-      data.tasks.push({ ...t, id: uid(), repeat: null, done: true, doneAt: n, updatedAt: n });
-      t.dueDate = R.nextDue(t.repeat, t.dueDate, R.todayStr());
-      t.updatedAt = n;
-    }, '済にしました');
-  } else {
-    mutate(() => { t.done = true; t.doneAt = nowIso(); t.updatedAt = t.doneAt; }, '済にしました');
-  }
+  mutate(() => toggleIn(t), t.done ? '未完了に戻しました' : '済にしました');
 }
 
-// 持ち越し: only dueDate moves; the repeat rule and everything else stay as they are.
-function postponeTasks(ts, msg) {
-  if (!ts.length) return;
-  const ids = new Set(ts.map(t => t.id)), now = R.todayStr();
-  mutate(() => data.tasks.forEach(t => { if (ids.has(t.id)) { t.dueDate = R.postpone(t, now); t.updatedAt = nowIso(); } }), msg);
+// ---------- bulk actions ----------
+const bulkSheet = $('bulkSheet');
+const selTasks = () => data.tasks.filter(t => selected.has(t.id));
+function updateBulk() {
+  const n = selected.size;
+  $('bulkBar').hidden = !n; $('addBar').hidden = !!n;
+  $('bulkCount').textContent = n;
+  const allDone = n > 0 && selTasks().every(t => t.done);
+  $('bulkDone').textContent = allDone ? '未完了' : '完了';
 }
+function bulkApply(fn, msg) {
+  const ids = new Set(selected); selected.clear();
+  mutate(() => data.tasks.filter(t => ids.has(t.id)).forEach(fn), msg);
+}
+$('bulkClear').onclick = () => { selected.clear(); render(); };
+$('bulkDone').onclick = () => {
+  const ts = selTasks(), allDone = ts.every(t => t.done);
+  bulkApply(t => { if (t.done === allDone) toggleIn(t); }, allDone ? '未完了に戻しました' : `${ts.filter(t => !t.done).length}件を済にしました`);
+};
+$('bulkDel').onclick = () => {
+  const ids = new Set(selected), n = ids.size; selected.clear();
+  mutate(() => { data.tasks = data.tasks.filter(t => !ids.has(t.id)); }, `${n}件を削除しました`);
+};
+function openBulk(kind) {
+  const box = $('bulkBody'); box.textContent = '';
+  $('bulkTitle').textContent = kind === 'move' ? '移動先のリスト' : '期限を設定';
+  const done = msg => () => { bulkSheet.close(); };
+  if (kind === 'move') {
+    const seg = el('div', 'seg');
+    [[null, '受信箱'], ...data.lists.map(l => [l.id, l.name])].forEach(([id, nm]) => {
+      const b = el('button', null, nm); b.type = 'button';
+      b.onclick = () => { bulkSheet.close(); bulkApply(t => { t.listId = id; t.updatedAt = nowIso(); }, `「${nm}」へ移動しました`); };
+      seg.append(b);
+    });
+    box.append(seg);
+  } else {
+    const chips = el('div', 'chips quick');
+    [['today', '今日'], ['tomorrow', '明日'], ['none', 'なし']].forEach(([q, nm]) => {
+      const b = el('button', null, nm); b.type = 'button';
+      b.onclick = () => { const d = R.quickDue(q, R.todayStr()); bulkSheet.close(); bulkApply(t => { t.dueDate = d; delete t.carried; delete t.carriedFrom; t.updatedAt = nowIso(); }, '期限を変更しました'); };
+      chips.append(b);
+    });
+    const inp = el('input'); inp.type = 'date'; inp.setAttribute('aria-label', '日付');
+    inp.onchange = () => { if (!inp.value) return; const d = inp.value; bulkSheet.close(); bulkApply(t => { t.dueDate = d; delete t.carried; delete t.carriedFrom; t.updatedAt = nowIso(); }, '期限を変更しました'); };
+    const f = el('div', 'field'); f.append(el('span', null, '日付を選ぶ'), inp);
+    box.append(chips, f);
+  }
+  hideToast(); bulkSheet.showModal();
+}
+$('bulkMove').onclick = () => openBulk('move');
+$('bulkDue').onclick = () => openBulk('due');
+$('bulkClose').onclick = () => bulkSheet.close();
+bulkSheet.addEventListener('click', e => { if (e.target === bulkSheet) bulkSheet.close(); });
+
 function moveToList(id, listId) {
   const t = data.tasks.find(x => x.id === id); if (!t) return;
   const name = listName(listId);
@@ -514,6 +619,7 @@ function openSheet(task, fresh) {
   $('fTitle').value = draft.title; $('fDue').value = draft.dueDate || '';
   $('fNote').value = draft.note || ''; growNote();
   $('editActions').hidden = !task;
+  $('delTop').hidden = !task;
   drawSheet();
   hideToast();
   sheet.showModal();
@@ -542,7 +648,7 @@ $('sheetForm').onsubmit = e => {
     const n = nowIso();
     if (editingId) {
       const t = data.tasks.find(x => x.id === editingId);
-      if (t) Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, repeat: draft.repeat, updatedAt: n });
+      if (t) { if (t.dueDate !== draft.dueDate) { delete t.carried; delete t.carriedFrom; } Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, repeat: draft.repeat, updatedAt: n }); }
     } else data.tasks.push({ ...draft, updatedAt: n });
   });
   if (!editingId) $('addInput').value = '';
@@ -552,7 +658,7 @@ $('gcalBtn').onclick = () => {
   const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null, note: $('fNote').value.trim() };
   window.open(R.googleCalendarUrl(t), '_blank', 'noopener');
 };
-$('delBtn').onclick = () => {
+$('delTop').onclick = () => {
   sheet.close();
   mutate(() => { data.tasks = data.tasks.filter(t => t.id !== editingId); }, '削除しました');
 };
@@ -586,26 +692,29 @@ $('sortClose').onclick = () => sortSheet.close();
 sortSheet.addEventListener('close', () => { document.body.append($('toast')); });
 sortSheet.addEventListener('click', e => { if (e.target === sortSheet) sortSheet.close(); });
 
-// ---------- overdue banner ----------
-const overdueTasks = () => data.tasks.filter(t => !t.done && R.dueStatus(t.dueDate, today) === 'overdue');
-function updateOvBanner() {
-  const n = overdueTasks().length;
-  const show = n > 0 && lsGet('tasklist.overdueDismissed') !== today;
-  $('ovBanner').hidden = !show;
-  if (show) $('ovText').textContent = `期限切れが ${n} 件あります`;
+// ---------- auto carry-over of overdue one-off tasks ----------
+function carryNow() {
+  const td = R.todayStr();
+  if (!R.carryOver(data.tasks, td, true)) { today = td; return false; }
+  R.carryOver(data.tasks, td); save(); today = td; return true;
 }
-$('ovTomorrow').onclick = () => { const ts = overdueTasks(); postponeTasks(ts, `${ts.length}件を明日に回しました`); };
-$('ovToday').onclick = () => {
-  const ts = overdueTasks(), ids = new Set(ts.map(t => t.id)), now = R.todayStr();
-  if (!ts.length) return;
-  mutate(() => data.tasks.forEach(t => { if (ids.has(t.id)) { t.dueDate = now; t.updatedAt = nowIso(); } }), `${ts.length}件を今日にしました`);
-};
-$('ovClose').onclick = () => { lsSet('tasklist.overdueDismissed', today); updateOvBanner(); };
-
 // ---------- lifecycle ----------
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); maybeNotify(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); } });
+setInterval(() => { if (R.todayStr() !== today && carryNow() !== undefined) render(); }, 60000);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // When an updated worker takes over, reload once so the new files are used right away.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    if (sheet.open) return; // do not discard an edit in progress; next launch picks it up
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+carryNow();
 render();
 maybeNotify();
 

@@ -163,3 +163,15 @@ export function googleCalendarUrl(task, today = todayStr()) {
   }
   return 'https://calendar.google.com/calendar/render?' + parts.join('&');
 }
+
+// Move overdue, not-done, non-repeating tasks to today and flag them as carried.
+// dryRun only counts. Returns the number of tasks changed (or that would change).
+export function carryOver(tasks, today, dryRun = false) {
+  let n = 0;
+  for (const t of tasks) {
+    if (t.done || t.repeat || !t.dueDate || compareDates(t.dueDate, today) >= 0) continue;
+    n++;
+    if (!dryRun) { t.carriedFrom = t.dueDate; t.carried = true; t.dueDate = today; }
+  }
+  return n;
+}

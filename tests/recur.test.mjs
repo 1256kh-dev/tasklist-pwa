@@ -186,5 +186,24 @@ t('monthly [10,25] due 12/10 postponed to 12/11, completed 12/11 -> 12/25', () =
   assert.equal(due, '2026-12-11');
   assert.equal(R.nextDue(r, due, '2026-12-11'), '2026-12-25');
 });
+
+t('carryOver: one-off overdue -> today + carried', () => {
+  const ts = [{ dueDate: '2026-12-01', done: false, repeat: null }];
+  assert.equal(R.carryOver(ts, T), 1);
+  assert.equal(ts[0].dueDate, T); assert.equal(ts[0].carried, true); assert.equal(ts[0].carriedFrom, '2026-12-01');
+});
+t('carryOver: repeat, done, future, today, no-date untouched', () => {
+  const ts = [
+    { dueDate: '2026-12-01', done: false, repeat: D }, { dueDate: '2026-12-01', done: true, repeat: null },
+    { dueDate: '2026-12-09', done: false, repeat: null }, { dueDate: T, done: false, repeat: null }, { dueDate: null, done: false, repeat: null }];
+  const before = JSON.stringify(ts);
+  assert.equal(R.carryOver(ts, T), 0);
+  assert.equal(JSON.stringify(ts), before);
+});
+t('carryOver: dryRun counts without changing; idempotent', () => {
+  const ts = [{ dueDate: '2026-12-01', done: false, repeat: null }];
+  assert.equal(R.carryOver(ts, T, true), 1); assert.equal(ts[0].dueDate, '2026-12-01');
+  R.carryOver(ts, T); assert.equal(R.carryOver(ts, T), 0);
+});
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
