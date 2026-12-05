@@ -43,6 +43,7 @@ function newTask(over) {
 // ---------- undo / toast ----------
 let snapshot = null, toastTimer = null;
 function mutate(fn, msg) {
+  flushPri();
   snapshot = JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines });
   fn();
   save(); render();
@@ -57,6 +58,7 @@ function showToast(msg, undoable = true) {
 }
 function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
+  flushPri();
   if (snapshot) {
     const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; data.routines = s.routines || []; snapshot = null;
     if (!validTab(tab)) tab = 'all';
@@ -117,6 +119,7 @@ function taskRow(t, opts = {}) {
   body.onclick = () => openSheet(t);
   body.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(t); } };
   row.append(chkWrap, body);
+  if (!t.done) row.append(priButton(t, row));
   if (inboxRow) {
     const sb = el('button', 'rowact sortbtn', '振分'); sb.type = 'button';
     sb.setAttribute('aria-label', '振り分け: ' + t.title);
@@ -125,6 +128,27 @@ function taskRow(t, opts = {}) {
   }
   return swipeWrap(row, t);
 }
+
+// ---------- priority dot: tap cycles 高→中→低 ----------
+// The row is re-sorted only after taps stop, so repeated taps don't make it jump between sections.
+let priTimer = null, priSnap = null;
+function priButton(t, row) {
+  const b = el('button', 'rowact pri'); b.type = 'button';
+  b.append(el('span', 'dot'));
+  const lab = () => b.setAttribute('aria-label', `優先度 ${PRI[t.priority]}（タップで切替）: ${t.title}`);
+  lab();
+  b.onclick = e => {
+    e.stopPropagation();
+    if (!priSnap) priSnap = JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines });
+    t.priority = t.priority >= 3 ? 1 : t.priority + 1; t.updatedAt = nowIso();
+    row.dataset.p = t.priority; lab(); save();
+    showToast('優先度 ' + PRI[t.priority]);
+    clearTimeout(priTimer);
+    priTimer = setTimeout(() => { snapshot = priSnap; priSnap = null; priTimer = null; render(); }, 1200);
+  };
+  return b;
+}
+function flushPri() { if (priTimer) { clearTimeout(priTimer); priTimer = null; snapshot = priSnap; priSnap = null; } }
 
 // ---------- swipe = complete, long-press = delete ----------
 function deleteTask(id) {

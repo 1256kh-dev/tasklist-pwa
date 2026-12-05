@@ -229,3 +229,8 @@ section { margin-bottom: 16px; }
 .bulk-count { flex: 0 0 28px; text-align: center; font-weight: 700; font-size: 18px; }
 .meta .carried:not(.overdue) { color: var(--today); }
 .task:has(.carried) { box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--today) 7%, transparent); }
+
+/* v10: priority dot — tap to cycle 高→中→低 (colour only, no text) */
+.rowact.pri { padding: 0; min-width: 44px; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+.pri .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--pc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 22%, transparent); }
+.task[data-p="3"] .pri .dot { background: transparent; border: 2.5px solid var(--pc); box-sizing: border-box; box-shadow: none; }
