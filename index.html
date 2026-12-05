@@ -18,15 +18,12 @@
     <div id="menu" class="menu" hidden>
       <button data-act="export">書き出し（バックアップ）</button>
       <button data-act="import">読み込み</button>
+      <button data-act="lists">リストの管理</button>
       <button data-act="notify">通知を許可</button>
       <button data-act="clearDone">済をすべて削除</button>
     </div>
   </header>
-  <nav id="tabs" class="tabs" role="tablist">
-    <button role="tab" data-tab="all">すべて</button>
-    <button role="tab" data-tab="work">業務</button>
-    <button role="tab" data-tab="private">プライベート</button>
-  </nav>
+  <nav id="tabs" class="tabs" role="tablist" aria-label="リスト"></nav>
   <div class="viewbar" role="group" aria-label="表示切替">
     <span class="viewlabel">表示：</span>
     <div id="viewSeg" class="seg compact">
@@ -49,6 +46,7 @@
 
 <form id="addBar" class="addbar" autocomplete="off">
   <input id="addInput" type="text" placeholder="タスクを入力…" enterkeyhint="done" aria-label="タスク名">
+  <button type="button" id="micBtn" class="btn mic" aria-label="音声で追加" aria-pressed="false" hidden>🎤</button>
   <button type="button" id="detailBtn" class="btn">詳細</button>
   <button type="submit" class="btn primary">追加</button>
 </form>
@@ -58,10 +56,16 @@
     <h2 id="sheetTitle">タスクの詳細</h2>
     <label class="field"><span>タイトル</span>
       <input id="fTitle" type="text" required maxlength="300"></label>
-    <div class="field"><span>区分</span><div class="seg" id="fCategory"></div></div>
+    <div class="field"><span>メモ</span>
+      <div class="row memo-row"><textarea id="fNote" rows="3" maxlength="2000" aria-label="メモ"></textarea>
+        <button type="button" id="noteMic" class="btn mic" aria-label="音声でメモに追加" aria-pressed="false" hidden>🎤</button></div></div>
+    <div class="field"><span>リスト</span><div class="seg" id="fList"></div></div>
     <div class="field"><span>優先度</span><div class="seg" id="fPriority"></div></div>
     <div class="field"><span>期限</span>
-      <div class="row"><input id="fDue" type="date"><button type="button" id="fDueClear" class="btn">クリア</button></div></div>
+      <div class="row"><input id="fDue" type="date"><button type="button" id="fDueClear" class="btn">クリア</button></div>
+      <div class="chips quick" id="fQuick">
+        <button type="button" data-q="today">今日</button><button type="button" data-q="tomorrow">明日</button><button type="button" data-q="weekend">今週末</button><button type="button" data-q="nextweek">来週</button><button type="button" data-q="none">なし</button>
+      </div></div>
     <div class="field"><span>繰り返し</span><div class="seg" id="fRepeat"></div>
       <div id="repeatOpts" class="repeat-opts"></div></div>
     <div class="actions">
@@ -73,6 +77,12 @@
       <button type="button" id="delBtn" class="btn danger">削除</button>
     </div>
   </form>
+</dialog>
+<dialog id="listSheet" class="sheet">
+  <h2>リストの管理</h2>
+  <div id="listRows" class="list-rows"></div>
+  <button type="button" id="listAdd" class="btn add-list">＋ リストを追加</button>
+  <div class="actions"><button type="button" id="listClose" class="btn primary">閉じる</button></div>
 </dialog>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <script type="module" src="app.js"></script>

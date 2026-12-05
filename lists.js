@@ -1,0 +1,47 @@
+// Pure data helpers: list defaults, migration (v1 -> v2), naming. No DOM access.
+export const MAX_LIST_NAME = 20;
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+export function defaultLists() {
+  return [{ id: 'list-a', name: 'タスクA' }, { id: 'list-b', name: 'タスクB' }];
+}
+export function emptyData() {
+  return { version: 2, lists: defaultLists(), tasks: [], lastExportAt: null };
+}
+
+// Next free "タスクC" style name (first letter not already used as a name).
+export function nextListName(lists) {
+  const used = new Set(lists.map(l => l.name));
+  for (const ch of LETTERS) if (!used.has('タスク' + ch)) return 'タスク' + ch;
+  let i = 1; while (used.has('リスト' + i)) i++;
+  return 'リスト' + i;
+}
+
+export function cleanListName(s) {
+  return String(s == null ? '' : s).trim().slice(0, MAX_LIST_NAME);
+}
+
+// Accepts v1 or v2 data (or garbage). Returns v2 data or null if not recognisable.
+// Never drops tasks: unknown listId falls back to the first list.
+export function migrate(d) {
+  if (!d || typeof d !== 'object' || !Array.isArray(d.tasks)) return null;
+  const lastExportAt = d.lastExportAt || null;
+  if (d.version === 1) {
+    const [a, b] = defaultLists();
+    const tasks = d.tasks.map(t => {
+      const { category, ...rest } = t;
+      return { note: '', ...rest, listId: category === 'private' ? b.id : a.id };
+    });
+    return { version: 2, lists: [a, b], tasks, lastExportAt };
+  }
+  if (d.version === 2 && Array.isArray(d.lists)) {
+    const seen = new Set();
+    let lists = d.lists.filter(l => l && typeof l.id === 'string' && l.id && !seen.has(l.id) && seen.add(l.id))
+      .map(l => ({ id: l.id, name: cleanListName(l.name) || 'タスク' }));
+    if (!lists.length) lists = defaultLists();
+    const ids = new Set(lists.map(l => l.id));
+    const tasks = d.tasks.map(t => ({ note: '', ...t, listId: ids.has(t.listId) ? t.listId : lists[0].id }));
+    return { version: 2, lists, tasks, lastExportAt };
+  }
+  return null;
+}

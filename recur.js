@@ -66,6 +66,17 @@ export function firstOnOrAfter(repeat, from) {
   return nextDue(repeat, null, addDays(from, -1));
 }
 
+// Quick due-date chips: today / tomorrow / this weekend (Saturday) / next week (+7) / none.
+export function quickDue(kind, today) {
+  switch (kind) {
+    case 'today': return today;
+    case 'tomorrow': return addDays(today, 1);
+    case 'weekend': return addDays(today, (6 - weekdayOf(today) + 7) % 7);
+    case 'nextweek': return addDays(today, 7);
+  }
+  return null;
+}
+
 export function formatDue(date, today) {
   if (!date) return '';
   const { m, d } = parseDate(date);
@@ -99,7 +110,7 @@ export function googleCalendarUrl(task, today = todayStr()) {
     'action=TEMPLATE',
     'text=' + encodeURIComponent(task.title),
     'dates=' + compact(start) + '/' + compact(addDays(start, 1)),
-    'details=' + encodeURIComponent('タスクリストから登録'),
+    'details=' + encodeURIComponent('タスクリストから登録' + (task.note ? '\n' + task.note : '')),
   ];
   const r = task.repeat;
   if (r) {

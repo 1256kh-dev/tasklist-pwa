@@ -1,19 +1,20 @@
 import * as R from './recur.js';
+import * as L from './lists.js';
 
 const KEY = 'tasklist.v1';
 const $ = id => document.getElementById(id);
 const PRI = { 1: '高', 2: '中', 3: '低' };
-const CAT = { work: '業務', private: 'プライベート' };
 const DAY = 86400000;
 
 // ---------- storage ----------
 let data = load();
 function load() {
   try {
-    const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && d.version === 1 && Array.isArray(d.tasks)) return { lastExportAt: null, ...d };
+    const raw = JSON.parse(localStorage.getItem(KEY));
+    const d = L.migrate(raw);
+    if (d) return d; // v1 data is upgraded in memory; written back on the next save
   } catch (e) {}
-  return { version: 1, tasks: [], lastExportAt: null };
+  return L.emptyData();
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('保存できませんでした（容量不足の可能性）'); } }
 const lsGet = (k, def = null) => { try { return localStorage.getItem(k) ?? def; } catch (e) { return def; } };
@@ -21,33 +22,41 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 const nowIso = () => new Date().toISOString();
 
-let tab = ['all', 'work', 'private'].includes(lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
+let tab = data.lists.some(l => l.id === lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
 let view = lsGet('tasklist.view') === 'repeat' ? 'repeat' : 'priority';
 let doneOpen = false;
 let today = R.todayStr();
 
+const listName = id => { const l = data.lists.find(x => x.id === id); return l ? l.name : ''; };
+const targetListId = () => data.lists.some(l => l.id === tab) ? tab : data.lists[0].id;
+
 function newTask(over) {
   const n = nowIso();
-  return { id: uid(), title: '', category: 'work', priority: 2, dueDate: null, repeat: null, done: false, doneAt: null, createdAt: n, updatedAt: n, ...over };
+  return { id: uid(), title: '', note: '', listId: targetListId(), priority: 2, dueDate: null, repeat: null, done: false, doneAt: null, createdAt: n, updatedAt: n, ...over };
 }
 
 // ---------- undo / toast ----------
 let snapshot = null, toastTimer = null;
 function mutate(fn, msg) {
-  snapshot = JSON.stringify(data.tasks);
+  snapshot = JSON.stringify({ lists: data.lists, tasks: data.tasks });
   fn();
   save(); render();
   if (msg) showToast(msg);
 }
-function showToast(msg) {
+function showToast(msg, undoable = true) {
   $('toastMsg').textContent = msg;
+  $('toastUndo').hidden = !undoable;
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, 5000);
+  toastTimer = setTimeout(hideToast, undoable ? 5000 : 4000);
 }
 function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
-  if (snapshot) { data.tasks = JSON.parse(snapshot); snapshot = null; save(); render(); }
+  if (snapshot) {
+    const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; snapshot = null;
+    if (!data.lists.some(l => l.id === tab)) tab = 'all';
+    save(); render(); if (listSheet.open) drawListSheet();
+  }
   hideToast();
 };
 
@@ -71,8 +80,9 @@ function taskRow(t) {
     meta.append(el('span', st, lab));
   }
   if (t.repeat) meta.append(el('span', null, '↻ ' + R.repeatLabel(t.repeat)));
-  if (tab === 'all') meta.append(el('span', 'tag', CAT[t.category]));
+  if (tab === 'all') meta.append(el('span', 'tag', listName(t.listId)));
   if (meta.children.length) body.append(meta);
+  if (t.note) body.append(el('div', 'note', '📝 ' + t.note.replace(/\s+/g, ' ')));
   body.onclick = () => openSheet(t);
   body.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(t); } };
   row.append(chkWrap, body);
@@ -94,12 +104,25 @@ function section(title, tasks) {
   return s;
 }
 
+function renderTabs() {
+  const nav = $('tabs'); nav.textContent = '';
+  [{ id: 'all', name: 'すべて' }, ...data.lists].forEach(l => {
+    const b = el('button', null, l.name); b.type = 'button'; b.setAttribute('role', 'tab');
+    b.dataset.tab = l.id; b.setAttribute('aria-selected', String(l.id === tab));
+    b.onclick = () => { tab = l.id; lsSet('tasklist.tab', tab); render(); };
+    nav.append(b);
+  });
+  const sel = nav.querySelector('[aria-selected="true"]');
+  if (sel && sel.scrollIntoView) sel.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+
 function render() {
   today = R.todayStr();
-  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  if (tab !== 'all' && !data.lists.some(l => l.id === tab)) tab = 'all';
+  renderTabs();
   document.querySelectorAll('#viewSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
   const list = $('list'); list.textContent = '';
-  const mine = data.tasks.filter(t => tab === 'all' || t.category === tab);
+  const mine = data.tasks.filter(t => tab === 'all' || t.listId === tab);
   const undone = mine.filter(t => !t.done);
   const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
   const urgent = undone.filter(dueNow).sort((a, b) => {
@@ -156,16 +179,76 @@ $('addBar').onsubmit = e => {
   e.preventDefault();
   const title = $('addInput').value.trim();
   if (!title) return;
-  mutate(() => data.tasks.push(newTask({ title, category: tab === 'private' ? 'private' : 'work' })));
+  mutate(() => data.tasks.push(newTask({ title })));
   $('addInput').value = '';
+  $('addInput').focus(); // keep the keyboard up for rapid entry
 };
 $('detailBtn').onclick = () => {
   const title = $('addInput').value.trim();
-  openSheet(null, newTask({ title, category: tab === 'private' ? 'private' : 'work' }));
+  openSheet(null, newTask({ title }));
 };
 
 document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => { view = b.dataset.view; lsSet('tasklist.view', view); render(); });
-document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; lsSet('tasklist.tab', tab); render(); });
+
+// ---------- voice input ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let voice = null; // { rec, btn, cancel }
+function stopVoice() { if (voice) voice.cancel(); }
+// opts: { onInterim(text), onFinal(text), onEnd() }. Tapping the same button again cancels.
+function toggleVoice(btn, opts) {
+  if (voice) { const same = voice.btn === btn; stopVoice(); if (same) return; }
+  let rec;
+  try { rec = new SR(); } catch (e) { showToast(VOICE_ERR, false); return; }
+  rec.lang = 'ja-JP'; rec.interimResults = true; rec.continuous = false;
+  let text = '', cancelled = false, failed = false;
+  const me = { btn, cancel() { cancelled = true; try { rec.abort(); } catch (e) {} finish(); } };
+  let ended = false;
+  function finish() {
+    if (ended) return; ended = true;
+    if (voice === me) voice = null;
+    btn.setAttribute('aria-pressed', 'false');
+    if (!cancelled && !failed && text.trim()) opts.onFinal(text.trim());
+    opts.onEnd();
+  }
+  rec.onresult = e => {
+    let fin = '', interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript;
+    }
+    text += fin;
+    opts.onInterim(text + interim);
+  };
+  rec.onerror = e => { if (e.error !== 'aborted' && !cancelled) { failed = true; showToast(VOICE_ERR, false); } };
+  rec.onend = finish;
+  voice = me;
+  btn.setAttribute('aria-pressed', 'true');
+  try { rec.start(); } catch (e) { failed = true; showToast(VOICE_ERR, false); finish(); }
+}
+const VOICE_ERR = '音声入力を使えませんでした（マイクの許可や通信を確認してください）';
+if (SR) {
+  $('micBtn').hidden = false; $('noteMic').hidden = false;
+  const input = $('addInput'), ph = input.placeholder;
+  $('micBtn').onclick = () => {
+    const prev = input.value;
+    input.placeholder = '話してください…';
+    toggleVoice($('micBtn'), {
+      onInterim: t => { input.value = t; },
+      onFinal: title => mutate(() => data.tasks.push(newTask({ title })), `「${title}」を追加しました`),
+      onEnd: () => { input.placeholder = ph; input.value = prev; },
+    });
+    if (!voice) input.placeholder = ph; // the tap cancelled a running session
+  };
+  $('noteMic').onclick = () => {
+    const note = $('fNote'), base = note.value, sep = base && !base.endsWith('\n') ? '\n' : '';
+    let got = false;
+    toggleVoice($('noteMic'), {
+      onInterim: t => { note.value = (base + sep + t).slice(0, 2000); growNote(); },
+      onFinal: t => { got = true; note.value = (base + sep + t).slice(0, 2000); growNote(); },
+      onEnd: () => { if (!got) { note.value = base; growNote(); } },
+    });
+  };
+}
 
 // ---------- menu ----------
 const menu = $('menu');
@@ -175,7 +258,7 @@ document.addEventListener('click', e => { if (!menu.contains(e.target)) setMenu(
 menu.onclick = e => {
   const act = e.target.dataset && e.target.dataset.act; if (!act) return;
   setMenu(false);
-  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone })[act]();
+  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone, lists: openListSheet })[act]();
 };
 
 function clearDone() {
@@ -199,7 +282,7 @@ function doExport() {
 }
 function validTask(t) {
   return t && typeof t.id === 'string' && typeof t.title === 'string' && t.title &&
-    ['work', 'private'].includes(t.category) && [1, 2, 3].includes(t.priority) &&
+    [1, 2, 3].includes(t.priority) &&
     (t.dueDate === null || /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) && typeof t.done === 'boolean';
 }
 $('importFile').onchange = async e => {
@@ -207,12 +290,15 @@ $('importFile').onchange = async e => {
   if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    if (!d || d.version !== 1 || !Array.isArray(d.tasks) || !d.tasks.every(validTask)) throw new Error('bad');
-    if (!confirm(`現在のデータを置き換えて ${d.tasks.length}件 を読み込みますか？`)) return;
+    if (!d || !Array.isArray(d.tasks) || !d.tasks.every(validTask)) throw new Error('bad');
+    const m = L.migrate(d); // accepts v1 (業務/プライベート) and v2
+    if (!m) throw new Error('bad');
+    if (!confirm(`現在のデータを置き換えて ${m.tasks.length}件 を読み込みますか？`)) return;
     const n = nowIso();
     mutate(() => {
-      data.tasks = d.tasks.map(t => ({ repeat: null, doneAt: null, createdAt: n, updatedAt: n, ...t }));
-      data.lastExportAt = d.lastExportAt || null;
+      data.lists = m.lists;
+      data.tasks = m.tasks.map(t => ({ repeat: null, doneAt: null, createdAt: n, updatedAt: n, ...t }));
+      data.lastExportAt = m.lastExportAt;
     });
   } catch (err) { alert('読み込めませんでした。ファイルの形式が正しくありません。'); }
 };
@@ -314,7 +400,7 @@ function setRepeatType(type) {
 }
 const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']];
 function drawSheet() {
-  segment($('fCategory'), [['work', '業務'], ['private', 'プライベート']], () => draft.category, v => draft.category = v);
+  segment($('fList'), data.lists.map(l => [l.id, l.name]), () => draft.listId, v => draft.listId = v);
   segment($('fPriority'), [[1, '高'], [2, '中'], [3, '低']], () => draft.priority, v => draft.priority = v);
   segment($('fRepeat'), REPEAT_OPTS, () => draft.repeat ? draft.repeat.type : 'none', setRepeatType);
   renderRepeatOpts();
@@ -325,12 +411,21 @@ function openSheet(task, fresh) {
   dueAuto = false;
   $('sheetTitle').textContent = task ? 'タスクの編集' : 'タスクの詳細';
   $('fTitle').value = draft.title; $('fDue').value = draft.dueDate || '';
+  $('fNote').value = draft.note || ''; growNote();
   $('editActions').hidden = !task;
   drawSheet();
   hideToast();
   sheet.showModal();
   if (!task) $('fTitle').focus();
 }
+function growNote() { const n = $('fNote'); n.style.height = 'auto'; n.style.height = Math.min(n.scrollHeight + 2, 200) + 'px'; }
+$('fNote').oninput = growNote;
+$('fQuick').onclick = e => {
+  const q = e.target.dataset && e.target.dataset.q; if (!q) return;
+  draft.dueDate = R.quickDue(q, R.todayStr()); dueAuto = false;
+  $('fDue').value = draft.dueDate || '';
+};
+sheet.addEventListener('close', stopVoice);
 $('fDue').onchange = () => { draft.dueDate = $('fDue').value || null; dueAuto = false; };
 $('fDueClear').onclick = () => { draft.dueDate = null; $('fDue').value = ''; dueAuto = false; };
 $('sheetCancel').onclick = () => sheet.close();
@@ -340,23 +435,22 @@ $('sheetForm').onsubmit = e => {
   const title = $('fTitle').value.trim();
   if (!title) { $('fTitle').focus(); return; }
   if (draft.repeat && draft.repeat.type === 'weekly' && !draft.repeat.weekdays.length) { alert('曜日を選んでください'); return; }
-  draft.title = title; draft.dueDate = $('fDue').value || null;
+  draft.title = title; draft.dueDate = $('fDue').value || null; draft.note = $('fNote').value.trim().slice(0, 2000);
   mutate(() => {
     const n = nowIso();
     if (editingId) {
       const t = data.tasks.find(x => x.id === editingId);
-      if (t) Object.assign(t, { title: draft.title, category: draft.category, priority: draft.priority, dueDate: draft.dueDate, repeat: draft.repeat, updatedAt: n });
+      if (t) Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, repeat: draft.repeat, updatedAt: n });
     } else data.tasks.push({ ...draft, updatedAt: n });
   });
   if (!editingId) $('addInput').value = '';
   sheet.close();
 };
 $('gcalBtn').onclick = () => {
-  const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null };
+  const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null, note: $('fNote').value.trim() };
   window.open(R.googleCalendarUrl(t), '_blank', 'noopener');
 };
 $('delBtn').onclick = () => {
-  if (!confirm('このタスクを削除しますか？')) return;
   sheet.close();
   mutate(() => { data.tasks = data.tasks.filter(t => t.id !== editingId); }, '削除しました');
 };
@@ -367,3 +461,47 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
 maybeNotify();
+
+// ---------- list management ----------
+const listSheet = $('listSheet');
+function drawListSheet() {
+  const box = $('listRows'); box.textContent = '';
+  data.lists.forEach(l => {
+    const row = el('div', 'list-row');
+    const inp = el('input'); inp.type = 'text'; inp.value = l.name; inp.maxLength = L.MAX_LIST_NAME;
+    inp.setAttribute('aria-label', 'リスト名');
+    inp.onchange = () => {
+      const name = L.cleanListName(inp.value);
+      if (!name) { inp.value = l.name; return; }
+      l.name = name; inp.value = name; save(); render();
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
+    const del = el('button', 'btn danger', '削除'); del.type = 'button';
+    del.setAttribute('aria-label', l.name + ' を削除');
+    del.disabled = data.lists.length <= 1;
+    del.onclick = () => deleteList(l.id);
+    row.append(inp, del); box.append(row);
+  });
+}
+function deleteList(id) {
+  if (data.lists.length <= 1) return;
+  const n = data.tasks.filter(t => t.listId === id).length;
+  if (n && !confirm(`このリストのタスク ${n}件 も一緒に削除されます。よろしいですか？`)) return;
+  mutate(() => {
+    data.lists = data.lists.filter(l => l.id !== id);
+    data.tasks = data.tasks.filter(t => t.listId !== id);
+    if (tab === id) { tab = 'all'; lsSet('tasklist.tab', tab); }
+  }, 'リストを削除しました');
+  drawListSheet();
+}
+// A modal dialog makes the rest of the page inert, so the toast lives inside it while it is open.
+function openListSheet() { hideToast(); drawListSheet(); listSheet.append($('toast')); listSheet.showModal(); }
+listSheet.addEventListener('close', () => { hideToast(); document.body.append($('toast')); });
+$('listAdd').onclick = () => {
+  data.lists.push({ id: uid(), name: L.nextListName(data.lists) });
+  save(); render(); drawListSheet();
+  const inputs = $('listRows').querySelectorAll('input'); const last = inputs[inputs.length - 1];
+  last.scrollIntoView({ block: 'nearest' }); last.select();
+};
+$('listClose').onclick = () => listSheet.close();
+listSheet.addEventListener('click', e => { if (e.target === listSheet) listSheet.close(); });

@@ -92,6 +92,20 @@ t('googleCalendarUrl basic', () => {
   assert.equal(p.get('recur'), null);
   assert.ok(!u.includes(' ') && !u.includes('会'));
 });
+t('googleCalendarUrl includes note in details', () => {
+  const p = new URL(R.googleCalendarUrl({ title: 'x', dueDate: T, note: '資料を持参\n2行目' }, T)).searchParams;
+  assert.equal(p.get('details'), 'タスクリストから登録\n資料を持参\n2行目');
+});
+t('quickDue', () => {
+  assert.equal(R.quickDue('today', T), '2026-12-04');
+  assert.equal(R.quickDue('tomorrow', T), '2026-12-05');
+  assert.equal(R.quickDue('weekend', T), '2026-12-05'); // Fri -> Sat
+  assert.equal(R.quickDue('weekend', '2026-12-05'), '2026-12-05'); // Sat -> today
+  assert.equal(R.quickDue('weekend', '2026-12-06'), '2026-12-12'); // Sun -> next Sat
+  assert.equal(R.quickDue('weekend', '2026-12-28'), '2027-01-02'); // Mon, across year
+  assert.equal(R.quickDue('nextweek', T), '2026-12-11');
+  assert.equal(R.quickDue('none', T), null);
+});
 t('googleCalendarUrl no due uses today', () => {
   const p = new URL(R.googleCalendarUrl({ title: 'x', dueDate: null, repeat: null }, T)).searchParams;
   assert.equal(p.get('dates'), '20261204/20261205');
