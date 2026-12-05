@@ -175,3 +175,23 @@ export function carryOver(tasks, today, dryRun = false) {
   }
   return n;
 }
+
+// 「次はこれ」: pick up to `max` open tasks to do next, by local rules only.
+// Score: overdue 100 / today 70 / tomorrow 20, priority 高+40 中+15, carried +15,
+// morning (<12h) repeat tasks due today +10. Tasks scoring below 40 are not suggested.
+export function pickNext(tasks, today, hour = 9, max = 3) {
+  const tomorrow = addDays(today, 1);
+  const scored = [];
+  for (const t of tasks) {
+    if (t.done) continue;
+    let s = 0;
+    const st = t.dueDate ? dueStatus(t.dueDate, today) : 'none';
+    if (st === 'overdue') s += 100; else if (st === 'today') s += 70; else if (t.dueDate === tomorrow) s += 20;
+    s += t.priority === 1 ? 40 : t.priority === 2 ? 15 : 0;
+    if (t.carried) s += 15;
+    if (hour < 12 && t.repeat && (st === 'today' || st === 'overdue')) s += 10;
+    if (s >= 40) scored.push({ t, s });
+  }
+  scored.sort((a, b) => (b.s - a.s) || compareDates(a.t.dueDate, b.t.dueDate) || String(a.t.createdAt).localeCompare(String(b.t.createdAt)));
+  return scored.slice(0, max).map(x => x.t);
+}

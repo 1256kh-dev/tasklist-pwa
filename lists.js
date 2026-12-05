@@ -18,9 +18,44 @@ export function normalizeRepeat(r) {
   return { ...rest, days: monthlyDays(r) };
 }
 const fixTask = t => (t && t.repeat ? { ...t, repeat: normalizeRepeat(t.repeat) } : t);
+export function exampleSeasonal() {
+  return [
+    { id: 'seasonal-osouji', title: '大掃除', months: [12] },
+    { id: 'seasonal-nenga', title: '年賀状', months: [11, 12] },
+    { id: 'seasonal-kakutei', title: '確定申告の準備', months: [2, 3] },
+  ];
+}
+export function normaliseSeasonal(arr) {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set();
+  return arr.map(s => {
+    if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !s.id) return null;
+    const title = String(s.title == null ? '' : s.title).trim().slice(0, 40);
+    const months = [...new Set((Array.isArray(s.months) ? s.months : []).map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 12))].sort((a, b) => a - b);
+    return title && months.length ? { id: s.id, title, months } : null;
+  }).filter(s => s && !seen.has(s.id) && seen.add(s.id));
+}
+export function normaliseHidden(h) {
+  const out = {};
+  if (h && typeof h === 'object' && !Array.isArray(h)) for (const [k, v] of Object.entries(h)) if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) out[k] = v;
+  return out;
+}
+export function pruneHidden(h, today) {
+  const out = {};
+  for (const [k, v] of Object.entries(h || {})) if (v >= today) out[k] = v;
+  return out;
+}
+// seasonal: missing -> three examples, once (seasonalSeeded stops them coming back after deletion).
+function withSeasonal(d, out) {
+  const hiddenSugg = normaliseHidden(d.hiddenSugg);
+  if (Array.isArray(d.seasonal)) return { ...out, seasonal: normaliseSeasonal(d.seasonal), seasonalSeeded: true, hiddenSugg };
+  if (d.seasonalSeeded) return { ...out, seasonal: [], seasonalSeeded: true, hiddenSugg };
+  return { ...out, seasonal: exampleSeasonal(), seasonalSeeded: true, hiddenSugg };
+}
 export function emptyData() {
   const lists = defaultLists();
-  return { version: 2, lists, tasks: [], lastExportAt: null, routines: [exampleRoutine(lists[0].id)], routinesSeeded: true };
+  return { version: 2, lists, tasks: [], lastExportAt: null, routines: [exampleRoutine(lists[0].id)], routinesSeeded: true,
+    seasonal: exampleSeasonal(), seasonalSeeded: true, hiddenSugg: {} };
 }
 
 // Next free "タスクC" style name (first letter not already used as a name).
@@ -53,7 +88,7 @@ export function migrate(d) {
       const { category, ...rest } = t;
       return fixTask({ note: '', ...rest, listId: category === 'private' ? b.id : a.id });
     });
-    return withRoutines(d, { version: 2, lists: [a, b], tasks, lastExportAt });
+    return withSeasonal(d, withRoutines(d, { version: 2, lists: [a, b], tasks, lastExportAt }));
   }
   if (d.version === 2 && Array.isArray(d.lists)) {
     const seen = new Set();
@@ -63,7 +98,7 @@ export function migrate(d) {
     const ids = new Set(lists.map(l => l.id));
     // listId null = 受信箱 (inbox) and stays null; only a missing/unknown id falls back to the first list.
     const tasks = d.tasks.map(t => fixTask({ note: '', ...t, listId: t.listId === null ? null : ids.has(t.listId) ? t.listId : lists[0].id }));
-    return withRoutines(d, { version: 2, lists, tasks, lastExportAt });
+    return withSeasonal(d, withRoutines(d, { version: 2, lists, tasks, lastExportAt }));
   }
   return null;
 }

@@ -1,6 +1,7 @@
 import * as R from './recur.js';
 import * as L from './lists.js';
 import * as RT from './routines.js';
+import * as SG from './suggest.js';
 
 const KEY = 'tasklist.v1';
 const $ = id => document.getElementById(id);
@@ -13,7 +14,7 @@ function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY));
     const d = L.migrate(raw);
-    if (d) return d; // v1 data is upgraded in memory; written back on the next save
+    if (d) { d.hiddenSugg = L.pruneHidden(d.hiddenSugg, R.todayStr()); return d; } // v1 data is upgraded in memory; written back on the next save
   } catch (e) {}
   return L.emptyData();
 }
@@ -42,9 +43,10 @@ function newTask(over) {
 
 // ---------- undo / toast ----------
 let snapshot = null, toastTimer = null;
+const snap = () => JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines, seasonal: data.seasonal, hiddenSugg: data.hiddenSugg });
 function mutate(fn, msg) {
   flushPri();
-  snapshot = JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines });
+  snapshot = snap();
   fn();
   save(); render();
   if (msg) showToast(msg);
@@ -60,9 +62,9 @@ function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
   flushPri();
   if (snapshot) {
-    const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; data.routines = s.routines || []; snapshot = null;
+    const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; data.routines = s.routines || []; data.seasonal = s.seasonal || []; data.hiddenSugg = s.hiddenSugg || {}; snapshot = null;
     if (!validTab(tab)) tab = 'all';
-    save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet();
+    save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet();
   }
   hideToast();
 };
@@ -139,7 +141,7 @@ function priButton(t, row) {
   lab();
   b.onclick = e => {
     e.stopPropagation();
-    if (!priSnap) priSnap = JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines });
+    if (!priSnap) priSnap = snap();
     t.priority = t.priority >= 3 ? 1 : t.priority + 1; t.updatedAt = nowIso();
     row.dataset.p = t.priority; lab(); save();
     showToast('優先度 ' + PRI[t.priority]);
@@ -229,6 +231,25 @@ function section(title, tasks, opts = {}) {
   return s;
 }
 
+const SUGG_GLYPH = { season: ['❀', '時期'], history: ['↺', '過去'] };
+function suggCard(items) {
+  const card = el('div', 'card sugg');
+  items.forEach(sg => {
+    const row = el('div', 'sugg-row ' + sg.kind);
+    const g = el('span', 'sugg-ic', SUGG_GLYPH[sg.kind][0]); g.setAttribute('role', 'img'); g.setAttribute('aria-label', SUGG_GLYPH[sg.kind][1]);
+    const tt = el('span', 'sugg-title', sg.title);
+    const add = el('button', 'sugg-btn add', '＋'); add.type = 'button'; add.setAttribute('aria-label', '追加: ' + sg.title);
+    add.onclick = () => { const nt = newTask({ title: sg.title, listId: null, priority: 2, dueDate: today }); mutate(() => data.tasks.push(nt), '追加しました'); };
+    const hide = el('button', 'sugg-btn hide', '✕'); hide.type = 'button'; hide.setAttribute('aria-label', '非表示: ' + sg.title);
+    hide.onclick = () => {
+      const until = sg.kind === 'season' ? SG.monthEnd(today) : R.addDays(today, 30);
+      mutate(() => { data.hiddenSugg = { ...data.hiddenSugg, [sg.key]: until }; }, '非表示にしました');
+    };
+    row.append(g, tt, add, hide); card.append(row);
+  });
+  return card;
+}
+
 function renderTabs() {
   const nav = $('tabs'); nav.textContent = '';
   const ic = inboxCount();
@@ -252,7 +273,10 @@ function render() {
   const list = $('list'); list.textContent = '';
   for (const id of [...selected]) if (!data.tasks.some(x => x.id === id)) selected.delete(id);
   const mine = data.tasks.filter(t => tab === 'all' || (tab === 'inbox' ? t.listId == null : t.listId === tab));
-  const undone = mine.filter(t => !t.done);
+  const allUndone = mine.filter(t => !t.done);
+  const next = R.pickNext(allUndone, today, new Date().getHours());
+  const nextIds = new Set(next.map(t => t.id));
+  const undone = allUndone.filter(t => !nextIds.has(t.id));
   const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
   const urgent = undone.filter(dueNow).sort((a, b) => {
     const ao = R.dueStatus(a.dueDate, today) === 'overdue', bo = R.dueStatus(b.dueDate, today) === 'overdue';
@@ -262,7 +286,15 @@ function render() {
   const byDue = (a, b) => (a.dueDate ? (b.dueDate ? R.compareDates(a.dueDate, b.dueDate) : -1) : (b.dueDate ? 1 : 0)) || a.createdAt.localeCompare(b.createdAt);
   const done = mine.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
 
-  if (!undone.length) list.append(el('p', 'empty', tab === 'inbox' ? '受信箱は空です。思いついたことは下の入力欄にそのまま入れておけます。' : 'タスクはありません。下の入力欄から追加できます。'));
+  const sugg = tab === 'all' ? SG.suggestions({ tasks: data.tasks, seasonal: data.seasonal, hidden: data.hiddenSugg, today }) : [];
+  if (next.length || sugg.length) {
+    const ns = next.length ? section('次はこれ', next) : section('おすすめ', []);
+    ns.classList.add('next');
+    if (!next.length) ns.querySelector('.card').remove();
+    if (sugg.length) ns.append(suggCard(sugg));
+    list.append(ns);
+  }
+  if (!allUndone.length) list.append(el('p', 'empty', tab === 'inbox' ? '受信箱は空です。思いついたことは下の入力欄にそのまま入れておけます。' : 'タスクはありません。下の入力欄から追加できます。'));
   if (view === 'repeat') {
     const groups = [['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年'], [null, '繰り返しなし']];
     const byPri = (a, b) => (a.priority - b.priority) || byDue(a, b);
@@ -451,7 +483,7 @@ document.addEventListener('click', e => { if (!menu.contains(e.target)) setMenu(
 menu.onclick = e => {
   const act = e.target.dataset && e.target.dataset.act; if (!act) return;
   setMenu(false);
-  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone, lists: openListSheet })[act]();
+  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone, lists: openListSheet, seasonal: openSeasonalSheet })[act]();
 };
 
 function clearDone() {
@@ -493,6 +525,7 @@ $('importFile').onchange = async e => {
       data.tasks = m.tasks.map(t => ({ repeat: null, doneAt: null, createdAt: n, updatedAt: n, ...t }));
       data.lastExportAt = m.lastExportAt;
       data.routines = m.routines; data.routinesSeeded = true;
+      data.seasonal = m.seasonal; data.seasonalSeeded = true; data.hiddenSugg = m.hiddenSugg;
     });
   } catch (err) { alert('読み込めませんでした。ファイルの形式が正しくありません。'); }
 };
@@ -881,4 +914,37 @@ $('rDelete').onclick = () => {
   const id = rDraft.id;
   mutate(() => { data.routines = data.routines.filter(x => x.id !== id); }, 'ルーティンを削除しました');
   drawRoutineSheet(); showRoutineView(false);
+};
+
+// ---------- seasonal items (時期のおすすめ) ----------
+const seasonalSheet = $('seasonalSheet');
+let sMonths = new Set();
+const monthText = ms => [...ms].sort((a, b) => a - b).join('・') + '月';
+function drawSeasonalSheet() {
+  const box = $('seasonalRows'); box.textContent = '';
+  if (!data.seasonal.length) box.append(el('p', 'empty', 'まだありません'));
+  data.seasonal.forEach(s => {
+    const row = el('div', 'list-row seasonal-row');
+    const tx = el('div', 'stxt'); tx.append(el('div', 'stitle', s.title), el('div', 'smeta', monthText(s.months)));
+    const del = el('button', 'btn danger', '削除'); del.type = 'button'; del.setAttribute('aria-label', s.title + ' を削除');
+    del.onclick = () => { mutate(() => { data.seasonal = data.seasonal.filter(x => x.id !== s.id); }, '削除しました'); drawSeasonalSheet(); };
+    row.append(tx, del); box.append(row);
+  });
+  const g = $('sMonths'); g.textContent = '';
+  for (let m = 1; m <= 12; m++) {
+    const b = el('button', null, String(m)); b.type = 'button'; b.setAttribute('aria-pressed', String(sMonths.has(m))); b.setAttribute('aria-label', m + '月');
+    b.onclick = () => { if (sMonths.has(m)) sMonths.delete(m); else sMonths.add(m); b.setAttribute('aria-pressed', String(sMonths.has(m))); };
+    g.append(b);
+  }
+}
+function openSeasonalSheet() { hideToast(); sMonths = new Set(); $('sTitle').value = ''; drawSeasonalSheet(); seasonalSheet.append($('toast')); seasonalSheet.showModal(); }
+seasonalSheet.addEventListener('close', () => { hideToast(); document.body.append($('toast')); });
+$('seasonalClose').onclick = () => seasonalSheet.close();
+seasonalSheet.addEventListener('click', e => { if (e.target === seasonalSheet) seasonalSheet.close(); });
+$('seasonalForm').onsubmit = e => {
+  e.preventDefault();
+  const item = L.normaliseSeasonal([{ id: uid(), title: $('sTitle').value, months: [...sMonths] }])[0];
+  if (!item) { showToast('名前と月を選んでください', false); return; }
+  mutate(() => { data.seasonal = [...data.seasonal, item]; }, '追加しました');
+  sMonths = new Set(); $('sTitle').value = ''; drawSeasonalSheet();
 };

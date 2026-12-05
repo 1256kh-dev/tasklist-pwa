@@ -1,5 +1,5 @@
-const CACHE = 'tasklist-v10';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'recur.js', 'lists.js', 'routines.js', 'manifest.webmanifest',
+const CACHE = 'tasklist-v12';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'recur.js', 'lists.js', 'routines.js', 'suggest.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

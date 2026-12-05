@@ -20,6 +20,7 @@
       <button data-act="export">書き出し（バックアップ）</button>
       <button data-act="import">読み込み</button>
       <button data-act="lists">リストの管理</button>
+      <button data-act="seasonal">時期のおすすめ</button>
       <button data-act="notify">通知を許可</button>
       <button data-act="clearDone">済をすべて削除</button>
     </div>
@@ -52,7 +53,7 @@
 
 <form id="addBar" class="addbar" autocomplete="off">
   <input id="addInput" type="text" placeholder="タスクを入力…" enterkeyhint="done" aria-label="タスク名">
-  <button type="button" id="micBtn" class="btn mic" aria-label="音声で追加" aria-pressed="false" hidden>🎤</button>
+  <button type="button" id="micBtn" class="btn mic" aria-label="音声で追加" aria-pressed="false" hidden><svg class="mic-ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
   <button type="button" id="detailBtn" class="btn">詳細</button>
   <button type="submit" class="btn primary">追加</button>
 </form>
@@ -67,7 +68,7 @@
       <input id="fTitle" type="text" required maxlength="300"></label>
     <div class="field"><span>メモ</span>
       <div class="row memo-row"><textarea id="fNote" rows="3" maxlength="2000" aria-label="メモ"></textarea>
-        <button type="button" id="noteMic" class="btn mic" aria-label="音声でメモに追加" aria-pressed="false" hidden>🎤</button></div></div>
+        <button type="button" id="noteMic" class="btn mic" aria-label="音声でメモに追加" aria-pressed="false" hidden><svg class="mic-ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button></div></div>
     <div class="field"><span>リスト</span><div class="seg" id="fList"></div></div>
     <div class="field"><span>優先度</span><div class="seg" id="fPriority"></div></div>
     <div class="field"><span>期限</span>
@@ -139,6 +140,16 @@
     </div>
     <div class="actions edit-only" id="rDelWrap"><button type="button" id="rDelete" class="btn danger">ルーティンを削除</button></div>
   </form>
+</dialog>
+<dialog id="seasonalSheet" class="sheet">
+  <h2>時期のおすすめ</h2>
+  <div id="seasonalRows" class="list-rows"></div>
+  <form id="seasonalForm" class="seasonal-form">
+    <input id="sTitle" type="text" maxlength="40" placeholder="やること" aria-label="やること">
+    <div id="sMonths" class="monthgrid" role="group" aria-label="月"></div>
+    <button type="submit" class="btn primary">追加</button>
+  </form>
+  <div class="actions"><button type="button" id="seasonalClose" class="btn">閉じる</button></div>
 </dialog>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <script type="module" src="app.js"></script>

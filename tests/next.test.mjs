@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import * as R from '../recur.js';
+let pass = 0, fail = 0;
+function t(name, fn) { try { fn(); pass++; } catch (e) { fail++; console.log('FAIL:', name, '\n  ', e.message); } }
+const T = '2026-12-05';
+const k = (o) => ({ done: false, priority: 2, dueDate: null, repeat: null, createdAt: '2026-12-01T00:00:00Z', ...o });
+const titles = a => a.map(x => x.title);
+t('empty', () => assert.deepEqual(R.pickNext([], T), []));
+t('done excluded', () => assert.deepEqual(R.pickNext([k({ title: 'a', done: true, dueDate: T })], T), []));
+t('low/mid undated not suggested', () => assert.deepEqual(R.pickNext([k({ title: 'a', priority: 3 }), k({ title: 'b' })], T), []));
+t('high undated suggested', () => assert.deepEqual(titles(R.pickNext([k({ title: 'a', priority: 1 })], T)), ['a']));
+t('today low suggested', () => assert.deepEqual(titles(R.pickNext([k({ title: 'a', priority: 3, dueDate: T })], T)), ['a']));
+t('overdue beats today same priority', () => assert.deepEqual(titles(R.pickNext([k({ title: 'h', dueDate: T }), k({ title: 'o', dueDate: '2026-12-01' })], T)), ['o', 'h']));
+t('max 3', () => assert.equal(R.pickNext([1,2,3,4,5].map(i => k({ title: 'x' + i, dueDate: T })), T).length, 3));
+t('tomorrow mid not suggested', () => assert.deepEqual(R.pickNext([k({ title: 'a', dueDate: '2026-12-06' })], T), []));
+t('tomorrow high suggested', () => assert.deepEqual(titles(R.pickNext([k({ title: 'a', priority: 1, dueDate: '2026-12-06' })], T)), ['a']));
+t('carried beats same today', () => assert.deepEqual(titles(R.pickNext([k({ title: 'n', dueDate: T }), k({ title: 'c', dueDate: T, carried: true })], T)), ['c', 'n']));
+t('morning repeat first', () => assert.deepEqual(titles(R.pickNext([k({ title: 'n', dueDate: T, createdAt: '2026-11-01' }), k({ title: 'r', dueDate: T, repeat: { type: 'daily' } })], T, 8)), ['r', 'n']));
+t('afternoon repeat no bonus', () => assert.deepEqual(titles(R.pickNext([k({ title: 'n', dueDate: T, createdAt: '2026-11-01' }), k({ title: 'r', dueDate: T, repeat: { type: 'daily' } })], T, 15)), ['n', 'r']));
+t('does not mutate', () => { const a = [k({ title: 'a', dueDate: T })]; const s = JSON.stringify(a); R.pickNext(a, T); assert.equal(JSON.stringify(a), s); });
+console.log(`next: ${pass} passed, ${fail} failed`); if (fail) process.exit(1);

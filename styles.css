@@ -108,7 +108,8 @@ section { margin-bottom: 16px; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs button { flex: 1 0 auto; min-width: 72px; padding: 0 14px; white-space: nowrap; }
 .note { margin-top: 1px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.btn.mic { padding: 0; min-width: 48px; font-size: 20px; }
+.btn.mic { padding: 0; min-width: 48px; display: inline-flex; align-items: center; justify-content: center; }
+.btn.mic .mic-ic { display: block; }
 .btn.mic[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .6; } }
 @media (prefers-reduced-motion: reduce) { .btn.mic[aria-pressed="true"] { animation: none; } }
@@ -234,3 +235,25 @@ section { margin-bottom: 16px; }
 .rowact.pri { padding: 0; min-width: 44px; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
 .pri .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--pc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 22%, transparent); }
 .task[data-p="3"] .pri .dot { background: transparent; border: 2.5px solid var(--pc); box-sizing: border-box; box-shadow: none; }
+
+/* v11: 「次はこれ」 suggestions */
+section.next .sec-title { color: var(--accent); }
+section.next .card { border: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border)); }
+
+/* suggestions */
+section.next .card.sugg { margin-top: 6px; background: transparent; border-style: dashed; }
+.sugg-row { display: flex; align-items: center; min-height: 48px; border-bottom: 1px dashed var(--border); padding-left: 12px; }
+.sugg-row:last-child { border-bottom: 0; }
+.sugg-ic { width: 20px; flex-shrink: 0; color: var(--muted); font-size: 14px; opacity: .8; }
+.sugg-title { flex: 1; min-width: 0; color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; }
+.sugg-btn { flex-shrink: 0; width: 48px; min-height: 48px; border: 0; background: none; color: var(--accent); font-size: 20px; font-weight: 700; }
+.sugg-btn.hide { color: var(--muted); font-size: 15px; }
+.seasonal-row { align-items: center; }
+.seasonal-row .stxt { flex: 1; min-width: 0; }
+.stitle { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smeta { font-size: 13px; color: var(--muted); }
+.seasonal-form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.seasonal-form input { min-height: 48px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: inherit; }
+.monthgrid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.monthgrid button { min-width: 0; min-height: 44px; padding: 0; border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 10px; font-weight: 600; }
+.monthgrid button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
