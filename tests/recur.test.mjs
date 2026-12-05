@@ -157,6 +157,13 @@ t('labels: multi monthly / weekdays', () => {
   assert.equal(R.repeatLabel(W(2, 4)), '毎週 火・木');
   assert.ok(R.isWeekdays(WK) && !R.isWeekdays(W(1, 2, 3, 4)));
 });
+t('preset detection weekend/monthend', () => {
+  assert.ok(R.isWeekend(W(5)) && R.isWeekend(W(6)) && R.isWeekend(W(0)) && R.isWeekend(W(0, 6)) && R.isWeekend(W(5, 6)));
+  assert.ok(!R.isWeekend(W(1, 2, 3, 4, 5)) && !R.isWeekend(W(2, 5)) && !R.isWeekend(W()) && !R.isWeekend(D) && !R.isWeekend(null));
+  assert.ok(R.isMonthEnd({ type: 'monthly', days: ['last'] }) && !R.isMonthEnd({ type: 'monthly', days: [1, 'last'] }) && !R.isMonthEnd(D));
+  assert.equal(R.firstOnOrAfter(W(5), T), T);
+  assert.equal(R.firstOnOrAfter({ type: 'monthly', days: ['last'] }, T), '2026-12-31');
+});
 t('googleCalendarUrl monthly multi', () => {
   const rr = r => decodeURIComponent(R.googleCalendarUrl({ title: 'x', dueDate: T, repeat: r }, T).split('recur=')[1]);
   assert.equal(rr(MD(10, 25)), 'RRULE:FREQ=MONTHLY;BYMONTHDAY=10,25');

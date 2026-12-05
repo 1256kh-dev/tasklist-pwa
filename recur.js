@@ -36,6 +36,18 @@ export function isWeekdays(r) {
   return w.length === 5 && w.every((x, i) => x === i + 1);
 }
 
+// 週末 preset: weekly, non-empty subset of {金,土,日}. (Can never equal 平日.)
+export function isWeekend(r) {
+  const w = r && r.type === 'weekly' && Array.isArray(r.weekdays) ? r.weekdays : [];
+  return w.length > 0 && w.every(x => x === 5 || x === 6 || x === 0);
+}
+// 月末 preset: monthly with days exactly ["last"].
+export function isMonthEnd(r) {
+  if (!r || r.type !== 'monthly') return false;
+  const d = monthlyDays(r);
+  return d.length === 1 && d[0] === 'last';
+}
+
 function monthlyDay(y, m, day) {
   const dim = daysInMonth(y, m);
   return day === 'last' ? dim : Math.min(day, dim);

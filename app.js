@@ -440,13 +440,20 @@ function renderRepeatOpts() {
       b.onclick = () => setDays([...ws]);
       presets.append(b);
     });
-    box.append(chips, presets);
+    if (R.isWeekend(r) && !weeklyCustom) {
+      const wk = el('div', 'seg wkend');
+      const WK = [['金', [5]], ['土', [6]], ['日', [0]], ['土日', [0, 6]]];
+      const same = ws => r.weekdays.length === ws.length && ws.every(x => r.weekdays.includes(x));
+      segment(wk, WK.map(([l]) => [l, l]), () => (WK.find(([, ws]) => same(ws)) || [])[0], l => setDays([...WK.find(([x]) => x === l)[1]]));
+      box.append(wk);
+    } else box.append(chips, presets);
   } else if (r.type === 'monthly') {
     const days = R.monthlyDays(r); r.days = days; delete r.day;
+    if (R.isMonthEnd(r)) return;
     const grid = el('div', 'daygrid');
     const toggleDay = v => {
       r.days = R.monthlyDays({ days: days_().includes(v) ? days_().filter(x => x !== v) : [...days_(), v] });
-      renderRepeatOpts(); prefillDue();
+      renderRepeatOpts(); redrawRepeatSeg(); prefillDue();
     };
     const days_ = () => r.days;
     range(1, 31).concat(['last']).forEach(d => {
@@ -470,22 +477,27 @@ function prefillDue() {
     $('fDue').value = draft.dueDate;
   }
 }
+let weeklyCustom = false;
 function setRepeatType(type) {
+  weeklyCustom = type === 'weekly';
   const now = R.todayStr(), p = R.parseDate(now);
   if (type === 'none') draft.repeat = null;
   else if (type === 'daily') draft.repeat = { type };
   else if (type === 'weekly') {
     const keep = draft.repeat && draft.repeat.type === 'weekly' && !R.isWeekdays(draft.repeat);
     if (!keep) draft.repeat = { type, weekdays: [R.weekdayOf(now)] };
-  } else if (type === 'weekdays') draft.repeat = { type: 'weekly', weekdays: [1, 2, 3, 4, 5] };
+  } else if (type === 'weekend') {
+    if (!R.isWeekend(draft.repeat)) draft.repeat = { type: 'weekly', weekdays: [5] };
+  } else if (type === 'monthend') draft.repeat = { type: 'monthly', days: ['last'] };
+  else if (type === 'weekdays') draft.repeat = { type: 'weekly', weekdays: [1, 2, 3, 4, 5] };
   else if (type === 'monthly') {
-    if (!(draft.repeat && draft.repeat.type === 'monthly')) draft.repeat = { type, days: [p.d] };
+    if (!(draft.repeat && draft.repeat.type === 'monthly') || R.isMonthEnd(draft.repeat)) draft.repeat = { type, days: [p.d] };
   }
   else draft.repeat = { type, month: p.m, day: p.d };
   renderRepeatOpts(); prefillDue();
 }
-const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekdays', '平日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']];
-const repeatKind = () => { const r = draft.repeat; return !r ? 'none' : r.type === 'weekly' && R.isWeekdays(r) ? 'weekdays' : r.type; };
+const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekdays', '平日'], ['weekend', '週末'], ['weekly', '毎週'], ['monthend', '月末'], ['monthly', '毎月'], ['yearly', '毎年']];
+const repeatKind = () => { const r = draft.repeat; return !r ? 'none' : r.type === 'weekly' ? (weeklyCustom ? 'weekly' : R.isWeekdays(r) ? 'weekdays' : R.isWeekend(r) ? 'weekend' : 'weekly') : R.isMonthEnd(r) ? 'monthend' : r.type; };
 const redrawRepeatSeg = () => segment($('fRepeat'), REPEAT_OPTS, repeatKind, setRepeatType);
 function drawSheet() {
   segment($('fList'), [[null, '受信箱'], ...data.lists.map(l => [l.id, l.name])], () => draft.listId == null ? null : draft.listId, v => draft.listId = v);
@@ -494,6 +506,7 @@ function drawSheet() {
   renderRepeatOpts();
 }
 function openSheet(task, fresh) {
+  weeklyCustom = false;
   editingId = task ? task.id : null;
   draft = JSON.parse(JSON.stringify(task || fresh));
   dueAuto = false;
