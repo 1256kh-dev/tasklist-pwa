@@ -80,13 +80,17 @@ function taskRow(t, opts = {}) {
   body.setAttribute('role', 'button'); body.tabIndex = 0;
   body.append(el('div', 'title', t.title));
   const meta = el('div', 'meta');
+  const st = t.dueDate ? R.dueStatus(t.dueDate, today) : 'none';
   if (t.dueDate) {
-    const st = R.dueStatus(t.dueDate, today);
-    const lab = (opts.postpone && density === 'compact') ? R.formatDue(t.dueDate, today) : (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '') + R.formatDue(t.dueDate, today);
-    meta.append(el('span', st, lab));
+    const p = t.dueDate.split('-');
+    meta.append(el('span', st, st === 'today' ? '今日' : `${+p[1]}/${+p[2]}`));
   }
-  if (t.repeat) meta.append(el('span', null, '↻ ' + R.repeatLabel(t.repeat)));
+  if (t.repeat) { const rp = el('span', 'rep', '↻'); rp.setAttribute('aria-label', R.repeatLabel(t.repeat)); meta.append(rp); }
   if (tab === 'all') { const nm = t.listId == null ? '受信箱' : listName(t.listId); if (nm) { const tg = el('span', 'tag' + (t.listId == null ? ' inbox' : ''), nm); tg.title = nm; meta.append(tg); } }
+  row.dataset.p = t.priority;
+  body.setAttribute('aria-label', [t.title, '優先度 ' + PRI[t.priority],
+    t.dueDate ? (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '期限 ') + R.formatDue(t.dueDate, today) : '',
+    t.repeat ? R.repeatLabel(t.repeat) : '', t.note ? 'メモあり' : ''].filter(Boolean).join('、'));
   if (meta.children.length) body.append(meta);
   if (t.note) {
     body.append(el('div', 'note', '📝 ' + t.note.replace(/\s+/g, ' ')));
@@ -111,22 +115,16 @@ function taskRow(t, opts = {}) {
   body.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(t); } };
   row.append(chkWrap, body);
   if (inboxRow) {
-    const sb = el('button', 'rowact sortbtn', '振り分け'); sb.type = 'button';
+    const sb = el('button', 'rowact sortbtn', '振分'); sb.type = 'button';
     sb.setAttribute('aria-label', '振り分け: ' + t.title);
     sb.onclick = e => { e.stopPropagation(); openSortSheet(t.id); };
     row.append(sb);
   }
   if (opts.postpone && !t.done && !(inboxRow && density === 'compact')) {
-    const pb = el('button', 'rowact pp', density === 'compact' ? '→明日' : '明日へ'); pb.type = 'button';
-    pb.setAttribute('aria-label', '明日へ回す: ' + t.title);
+    const pb = el('button', 'rowact pp', '→'); pb.type = 'button';
+    pb.setAttribute('aria-label', '明日へ: ' + t.title);
     pb.onclick = e => { e.stopPropagation(); postponeTasks([t], '明日に回しました'); };
     row.append(pb);
-  }
-  if (!t.done) {
-    const b = el('button', 'badge'); b.append(el('span', 'pill p' + t.priority, PRI[t.priority]));
-    b.type = 'button'; b.setAttribute('aria-label', '優先度 ' + PRI[t.priority] + '（タップで変更）');
-    b.onclick = e => { e.stopPropagation(); mutate(() => { t.priority = t.priority % 3 + 1; t.updatedAt = nowIso(); }); };
-    row.append(b);
   }
   return row;
 }
