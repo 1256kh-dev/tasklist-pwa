@@ -25,6 +25,14 @@
     </div>
   </header>
   <nav id="tabs" class="tabs" role="tablist" aria-label="リスト"></nav>
+  <div id="ovBanner" class="banner ov" hidden>
+    <span id="ovText"></span>
+    <div class="ov-btns">
+      <button id="ovTomorrow" class="btn small" type="button">すべて明日へ</button>
+      <button id="ovToday" class="btn small" type="button">今日にする</button>
+      <button id="ovClose" class="btn small" type="button">閉じる</button>
+    </div>
+  </div>
   <div class="viewbar" role="group" aria-label="表示切替">
     <span class="viewlabel">表示：</span>
     <div id="viewSeg" class="seg compact">
@@ -79,6 +87,16 @@
       <button type="button" id="delBtn" class="btn danger">削除</button>
     </div>
   </form>
+</dialog>
+<dialog id="sortSheet" class="sheet">
+  <h2>振り分け</h2>
+  <p id="sortTitle" class="sort-title"></p>
+  <div class="field"><span>リストへ移動</span><div class="seg" id="sortLists"></div></div>
+  <div class="field"><span>期限（受信箱のまま設定）</span>
+    <div class="chips quick" id="sortDue">
+      <button type="button" data-q="today">今日</button><button type="button" data-q="tomorrow">明日</button><button type="button" data-q="weekend">今週末</button><button type="button" data-q="nextweek">来週</button>
+    </div></div>
+  <div class="actions"><button type="button" id="sortClose" class="btn primary">閉じる</button></div>
 </dialog>
 <dialog id="listSheet" class="sheet">
   <h2>リストの管理</h2>

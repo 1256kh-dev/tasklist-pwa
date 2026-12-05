@@ -81,6 +81,11 @@ export function firstOnOrAfter(repeat, from) {
   return nextDue(repeat, null, addDays(from, -1));
 }
 
+// 持ち越し: carry over to tomorrow (always today + 1, whatever the old due was).
+// Returns only the new dueDate; a repeat rule is never touched, so the next completion
+// still uses nextDue(repeat, newDue, today).
+export function postpone(task, today) { return addDays(today, 1); }
+
 // Quick due-date chips: today / tomorrow / this weekend (Saturday) / next week (+7) / none.
 export function quickDue(kind, today) {
   switch (kind) {

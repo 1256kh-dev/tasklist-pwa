@@ -185,3 +185,25 @@ section { margin-bottom: 16px; }
 .step-row .btn { min-width: 44px; padding: 0 8px; }
 .step-row .btn.del { padding: 0 10px; font-size: 14px; }
 .top-actions { display: contents; }
+
+/* inbox (受信箱) / carry-over (持ち越し) */
+.tag.inbox { color: var(--accent); border-color: var(--accent); }
+.sec-head { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sec-head .sec-title { margin-right: 0; }
+.sec-act { min-height: 44px; padding: 0 12px; font-size: 13px; color: var(--accent); border-color: var(--accent); }
+.rowact { flex: none; align-self: center; min-width: 44px; min-height: 44px; margin-right: 2px; padding: 0 8px; border: 0; background: none;
+  color: var(--accent); font-size: 13px; font-weight: 700; white-space: nowrap; border-radius: 10px; }
+.assign { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.assign .btn { min-height: 44px; padding: 0 12px; }
+.sortbtn { border: 1px solid var(--accent); min-height: 44px; margin-left: 8px; flex-shrink: 0; }
+.sort-title { margin: 0 0 4px; font-weight: 700; overflow-wrap: anywhere; }
+[data-density="normal"] .sortbtn { display: none; }
+[data-density="compact"] .assign { display: none; }
+[data-density="compact"] .rowact { font-size: 12px; padding: 0 6px; }
+[data-density="compact"] .sec-act { font-size: 12px; padding: 0 10px; }
+[data-density="compact"] .sec-head .sec-title { margin-bottom: 3px; }
+.banner.ov { flex-wrap: wrap; padding: 6px 8px 6px 12px; gap: 4px 8px; }
+.banner.ov span { flex: 1 1 100%; font-weight: 600; }
+.ov-btns { display: flex; gap: 6px; flex: 1 1 100%; }
+.ov-btns .btn { flex: 1; padding: 0 6px; }
+[data-density="compact"] .banner.ov { margin-bottom: 6px; }

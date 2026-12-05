@@ -77,5 +77,15 @@ t('migrate normalises old monthly day -> days', () => {
 t('nextListName fills a gap', () => {
   assert.equal(L.nextListName([{ name: 'タスクA' }, { name: 'タスクC' }]), 'タスクB');
 });
+t('inbox tasks (listId null) stay null; unknown/missing still fall back', () => {
+  const m = L.migrate({ version: 2, lists: [{ id: 'x', name: 'a' }, { id: 'y', name: 'b' }], tasks: [
+    { id: '1', title: 'i', listId: null }, { id: '2', title: 'g', listId: 'gone' }, { id: '3', title: 'm' }, { id: '4', title: 'k', listId: 'y' }] });
+  assert.deepEqual(m.tasks.map(t => t.listId), [null, 'x', 'x', 'y']);
+  assert.equal(L.migrate(JSON.parse(JSON.stringify(m))).tasks[0].listId, null); // round trip
+});
+t('routines tolerate inbox-bearing data', () => {
+  const m = L.migrate({ version: 2, lists: [{ id: 'x', name: 'a' }], tasks: [{ id: '1', title: 'i', listId: null }], routines: [{ id: 'r', name: 'n', listId: null, steps: ['s'] }] });
+  assert.equal(m.routines[0].listId, 'x');
+});
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

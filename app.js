@@ -23,14 +23,17 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 const nowIso = () => new Date().toISOString();
 
-let tab = data.lists.some(l => l.id === lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
+const validTab = id => id === 'all' || id === 'inbox' || data.lists.some(l => l.id === id);
+let tab = validTab(lsGet('tasklist.tab')) ? lsGet('tasklist.tab') : 'all';
 let view = lsGet('tasklist.view') === 'repeat' ? 'repeat' : 'priority';
 let density = lsGet('tasklist.density') === 'normal' ? 'normal' : 'compact'; // default: compact
 let doneOpen = false;
 let today = R.todayStr();
 
 const listName = id => { const l = data.lists.find(x => x.id === id); return l ? l.name : ''; };
-const targetListId = () => data.lists.some(l => l.id === tab) ? tab : data.lists[0].id;
+// すべて / 受信箱 tabs capture into the inbox (listId null); a list tab captures into that list.
+const targetListId = () => data.lists.some(l => l.id === tab) ? tab : null;
+const inboxCount = () => data.tasks.filter(t => t.listId == null && !t.done).length;
 
 function newTask(over) {
   const n = nowIso();
@@ -56,8 +59,8 @@ function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
   if (snapshot) {
     const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; data.routines = s.routines || []; snapshot = null;
-    if (!data.lists.some(l => l.id === tab)) tab = 'all';
-    save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet();
+    if (!validTab(tab)) tab = 'all';
+    save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet();
   }
   hideToast();
 };
@@ -65,7 +68,7 @@ $('toastUndo').onclick = () => {
 // ---------- render ----------
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-function taskRow(t) {
+function taskRow(t, opts = {}) {
   const row = el('div', 'task' + (t.done ? ' done' : ''));
   // The whole left column is the <label>, so tapping anywhere in it toggles the checkbox.
   const chkWrap = el('label', 'check');
@@ -79,19 +82,46 @@ function taskRow(t) {
   const meta = el('div', 'meta');
   if (t.dueDate) {
     const st = R.dueStatus(t.dueDate, today);
-    const lab = (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '') + R.formatDue(t.dueDate, today);
+    const lab = (opts.postpone && density === 'compact') ? R.formatDue(t.dueDate, today) : (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '') + R.formatDue(t.dueDate, today);
     meta.append(el('span', st, lab));
   }
   if (t.repeat) meta.append(el('span', null, '↻ ' + R.repeatLabel(t.repeat)));
-  if (tab === 'all' && listName(t.listId)) { const tg = el('span', 'tag', listName(t.listId)); tg.title = listName(t.listId); meta.append(tg); }
+  if (tab === 'all') { const nm = t.listId == null ? '受信箱' : listName(t.listId); if (nm) { const tg = el('span', 'tag' + (t.listId == null ? ' inbox' : ''), nm); tg.title = nm; meta.append(tg); } }
   if (meta.children.length) body.append(meta);
   if (t.note) {
     body.append(el('div', 'note', '📝 ' + t.note.replace(/\s+/g, ' ')));
     const ic = el('span', 'note-ic', '📝'); ic.setAttribute('aria-label', 'メモあり'); body.append(ic);
   }
+  const inboxRow = tab === 'inbox' && !t.done;
+  if (inboxRow) {
+    // normal density: quick-assign buttons under the title (hidden in compact, which uses the 振り分け button)
+    const as = el('div', 'assign');
+    data.lists.forEach(l => {
+      const b = el('button', 'btn small', l.name); b.type = 'button';
+      b.setAttribute('aria-label', `${l.name}へ移動: ${t.title}`);
+      b.onclick = e => { e.stopPropagation(); moveToList(t.id, l.id); };
+      as.append(b);
+    });
+    const more = el('button', 'btn small', '振り分け…'); more.type = 'button';
+    more.onclick = e => { e.stopPropagation(); openSortSheet(t.id); };
+    as.append(more);
+    body.append(as);
+  }
   body.onclick = () => openSheet(t);
   body.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(t); } };
   row.append(chkWrap, body);
+  if (inboxRow) {
+    const sb = el('button', 'rowact sortbtn', '振り分け'); sb.type = 'button';
+    sb.setAttribute('aria-label', '振り分け: ' + t.title);
+    sb.onclick = e => { e.stopPropagation(); openSortSheet(t.id); };
+    row.append(sb);
+  }
+  if (opts.postpone && !t.done && !(inboxRow && density === 'compact')) {
+    const pb = el('button', 'rowact pp', density === 'compact' ? '→明日' : '明日へ'); pb.type = 'button';
+    pb.setAttribute('aria-label', '明日へ回す: ' + t.title);
+    pb.onclick = e => { e.stopPropagation(); postponeTasks([t], '明日に回しました'); };
+    row.append(pb);
+  }
   if (!t.done) {
     const b = el('button', 'badge'); b.append(el('span', 'pill p' + t.priority, PRI[t.priority]));
     b.type = 'button'; b.setAttribute('aria-label', '優先度 ' + PRI[t.priority] + '（タップで変更）');
@@ -101,18 +131,23 @@ function taskRow(t) {
   return row;
 }
 
-function section(title, tasks) {
+function section(title, tasks, opts = {}) {
   const s = el('section');
-  s.append(el('h2', 'sec-title', title));
+  if (opts.action) {
+    const hd = el('div', 'sec-head');
+    hd.append(el('h2', 'sec-title', title), opts.action);
+    s.append(hd);
+  } else s.append(el('h2', 'sec-title', title));
   const card = el('div', 'card');
-  tasks.forEach(t => card.append(taskRow(t)));
+  tasks.forEach(t => card.append(taskRow(t, opts.row)));
   s.append(card);
   return s;
 }
 
 function renderTabs() {
   const nav = $('tabs'); nav.textContent = '';
-  [{ id: 'all', name: 'すべて' }, ...data.lists].forEach(l => {
+  const ic = inboxCount();
+  [{ id: 'all', name: 'すべて' }, { id: 'inbox', name: ic ? `受信箱 (${ic})` : '受信箱' }, ...data.lists].forEach(l => {
     const b = el('button', null, l.name); b.type = 'button'; b.setAttribute('role', 'tab');
     b.dataset.tab = l.id; b.setAttribute('aria-selected', String(l.id === tab));
     b.onclick = () => { tab = l.id; lsSet('tasklist.tab', tab); render(); };
@@ -124,13 +159,13 @@ function renderTabs() {
 
 function render() {
   today = R.todayStr();
-  if (tab !== 'all' && !data.lists.some(l => l.id === tab)) tab = 'all';
+  if (!validTab(tab)) tab = 'all';
   renderTabs();
   document.querySelectorAll('#viewSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
   document.documentElement.dataset.density = density;
   const dBtn = $('densityBtn'); if (dBtn) dBtn.setAttribute('aria-pressed', String(density === 'compact'));
   const list = $('list'); list.textContent = '';
-  const mine = data.tasks.filter(t => tab === 'all' || t.listId === tab);
+  const mine = data.tasks.filter(t => tab === 'all' || (tab === 'inbox' ? t.listId == null : t.listId === tab));
   const undone = mine.filter(t => !t.done);
   const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
   const urgent = undone.filter(dueNow).sort((a, b) => {
@@ -141,7 +176,7 @@ function render() {
   const byDue = (a, b) => (a.dueDate ? (b.dueDate ? R.compareDates(a.dueDate, b.dueDate) : -1) : (b.dueDate ? 1 : 0)) || a.createdAt.localeCompare(b.createdAt);
   const done = mine.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
 
-  if (!undone.length) list.append(el('p', 'empty', 'タスクはありません。下の入力欄から追加できます。'));
+  if (!undone.length) list.append(el('p', 'empty', tab === 'inbox' ? '受信箱は空です。思いついたことは下の入力欄にそのまま入れておけます。' : 'タスクはありません。下の入力欄から追加できます。'));
   if (view === 'repeat') {
     const groups = [['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年'], [null, '繰り返しなし']];
     const byPri = (a, b) => (a.priority - b.priority) || byDue(a, b);
@@ -150,7 +185,15 @@ function render() {
       if (ts.length) list.append(section(`${label} (${ts.length})`, ts));
     });
   } else {
-    if (urgent.length) list.append(section(`今日・期限切れ (${urgent.length})`, urgent));
+    if (urgent.length) {
+      const all = el('button', 'btn small sec-act', `すべて明日へ (${urgent.length})`); all.type = 'button';
+      all.onclick = () => {
+        const n = urgent.length;
+        if (n >= 5 && !confirm(`${n}件をすべて明日に回しますか？`)) return;
+        postponeTasks(urgent, `${n}件を明日に回しました`);
+      };
+      list.append(section(`今日・期限切れ (${urgent.length})`, urgent, { action: all, row: { postpone: true } }));
+    }
     [1, 2, 3].forEach(p => {
       const ts = rest.filter(t => t.priority === p).sort(byDue);
       if (ts.length) list.append(section(`優先度 ${PRI[p]} (${ts.length})`, ts));
@@ -164,6 +207,7 @@ function render() {
   if (doneOpen && done.length) { const c = el('div', 'card'); done.forEach(t => c.append(taskRow(t))); ds.append(c); }
   list.append(ds);
   updateBanner();
+  updateOvBanner();
 }
 
 // ---------- actions ----------
@@ -181,6 +225,19 @@ function toggle(id) {
   } else {
     mutate(() => { t.done = true; t.doneAt = nowIso(); t.updatedAt = t.doneAt; }, '済にしました');
   }
+}
+
+// 持ち越し: only dueDate moves; the repeat rule and everything else stay as they are.
+function postponeTasks(ts, msg) {
+  if (!ts.length) return;
+  const ids = new Set(ts.map(t => t.id)), now = R.todayStr();
+  mutate(() => data.tasks.forEach(t => { if (ids.has(t.id)) { t.dueDate = R.postpone(t, now); t.updatedAt = nowIso(); } }), msg);
+}
+function moveToList(id, listId) {
+  const t = data.tasks.find(x => x.id === id); if (!t) return;
+  const name = listName(listId);
+  if (sortSheet.open) { document.body.append($('toast')); sortSheet.close(); }
+  mutate(() => { t.listId = listId; t.updatedAt = nowIso(); }, `「${name}」へ移動しました`);
 }
 
 $('addBar').onsubmit = e => {
@@ -243,7 +300,7 @@ if (SR) {
     input.placeholder = '話してください…';
     toggleVoice($('micBtn'), {
       onInterim: t => { input.value = t; },
-      onFinal: title => mutate(() => data.tasks.push(newTask({ title })), `「${title}」を追加しました`),
+      onFinal: title => { const nt = newTask({ title }); mutate(() => data.tasks.push(nt), `「${title}」を${nt.listId == null ? '受信箱に' : ''}追加しました`); },
       onEnd: () => { input.placeholder = ph; input.value = prev; },
     });
     if (!voice) input.placeholder = ph; // the tap cancelled a running session
@@ -433,7 +490,7 @@ const REPEAT_OPTS = [['none', 'なし'], ['daily', '毎日'], ['weekdays', '平�
 const repeatKind = () => { const r = draft.repeat; return !r ? 'none' : r.type === 'weekly' && R.isWeekdays(r) ? 'weekdays' : r.type; };
 const redrawRepeatSeg = () => segment($('fRepeat'), REPEAT_OPTS, repeatKind, setRepeatType);
 function drawSheet() {
-  segment($('fList'), data.lists.map(l => [l.id, l.name]), () => draft.listId, v => draft.listId = v);
+  segment($('fList'), [[null, '受信箱'], ...data.lists.map(l => [l.id, l.name])], () => draft.listId == null ? null : draft.listId, v => draft.listId = v);
   segment($('fPriority'), [[1, '高'], [2, '中'], [3, '低']], () => draft.priority, v => draft.priority = v);
   redrawRepeatSeg();
   renderRepeatOpts();
@@ -488,6 +545,51 @@ $('delBtn').onclick = () => {
   sheet.close();
   mutate(() => { data.tasks = data.tasks.filter(t => t.id !== editingId); }, '削除しました');
 };
+
+// ---------- sort sheet (振り分け) ----------
+const sortSheet = $('sortSheet');
+let sortId = null;
+function drawSortSheet() {
+  const t = data.tasks.find(x => x.id === sortId);
+  if (!t) { if (sortSheet.open) sortSheet.close(); return; }
+  $('sortTitle').textContent = t.title;
+  const box = $('sortLists'); box.textContent = '';
+  data.lists.forEach(l => {
+    const b = el('button', null, l.name); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+    b.onclick = () => moveToList(t.id, l.id);
+    box.append(b);
+  });
+  $('sortDue').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(!!t.dueDate && t.dueDate === R.quickDue(b.dataset.q, today))));
+}
+function openSortSheet(id) {
+  sortId = id; hideToast(); drawSortSheet();
+  sortSheet.append($('toast')); sortSheet.showModal();
+}
+$('sortDue').onclick = e => {
+  const q = e.target.dataset && e.target.dataset.q; if (!q) return;
+  const t = data.tasks.find(x => x.id === sortId); if (!t) return;
+  mutate(() => { t.dueDate = R.quickDue(q, R.todayStr()); t.updatedAt = nowIso(); }, `期限を ${R.formatDue(R.quickDue(q, R.todayStr()))} にしました`);
+  drawSortSheet();
+};
+$('sortClose').onclick = () => sortSheet.close();
+sortSheet.addEventListener('close', () => { document.body.append($('toast')); });
+sortSheet.addEventListener('click', e => { if (e.target === sortSheet) sortSheet.close(); });
+
+// ---------- overdue banner ----------
+const overdueTasks = () => data.tasks.filter(t => !t.done && R.dueStatus(t.dueDate, today) === 'overdue');
+function updateOvBanner() {
+  const n = overdueTasks().length;
+  const show = n > 0 && lsGet('tasklist.overdueDismissed') !== today;
+  $('ovBanner').hidden = !show;
+  if (show) $('ovText').textContent = `期限切れが ${n} 件あります`;
+}
+$('ovTomorrow').onclick = () => { const ts = overdueTasks(); postponeTasks(ts, `${ts.length}件を明日に回しました`); };
+$('ovToday').onclick = () => {
+  const ts = overdueTasks(), ids = new Set(ts.map(t => t.id)), now = R.todayStr();
+  if (!ts.length) return;
+  mutate(() => data.tasks.forEach(t => { if (ids.has(t.id)) { t.dueDate = now; t.updatedAt = nowIso(); } }), `${ts.length}件を今日にしました`);
+};
+$('ovClose').onclick = () => { lsSet('tasklist.overdueDismissed', today); updateOvBanner(); };
 
 // ---------- lifecycle ----------
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); maybeNotify(); } });

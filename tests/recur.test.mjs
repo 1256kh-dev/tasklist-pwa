@@ -163,5 +163,21 @@ t('googleCalendarUrl monthly multi', () => {
   assert.equal(rr(MD(1, 'last')), 'RRULE:FREQ=MONTHLY;BYMONTHDAY=1,-1');
   assert.equal(rr(WK), 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR');
 });
+t('postpone is always tomorrow from today', () => {
+  assert.equal(R.postpone({ dueDate: '2026-11-01' }, T), '2026-12-05');
+  assert.equal(R.postpone({ dueDate: null }, T), '2026-12-05');
+  assert.equal(R.postpone({ dueDate: '2026-12-20' }, '2026-12-31'), '2027-01-01');
+});
+t('weekly Mon-Fri due Fri, postponed to Sat, completed Sat -> Mon', () => {
+  const r = W(1, 2, 3, 4, 5), due = R.postpone({ dueDate: T, repeat: r }, T);
+  assert.equal(due, '2026-12-05');
+  assert.equal(R.nextDue(r, due, '2026-12-05'), '2026-12-07');
+  assert.deepEqual(r, W(1, 2, 3, 4, 5));
+});
+t('monthly [10,25] due 12/10 postponed to 12/11, completed 12/11 -> 12/25', () => {
+  const r = { type: 'monthly', days: [10, 25] }, due = R.postpone({ dueDate: '2026-12-10', repeat: r }, '2026-12-10');
+  assert.equal(due, '2026-12-11');
+  assert.equal(R.nextDue(r, due, '2026-12-11'), '2026-12-25');
+});
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -43,7 +43,7 @@ function withRoutines(d, out) {
 }
 
 // Accepts v1 or v2 data (or garbage). Returns v2 data or null if not recognisable.
-// Never drops tasks: unknown listId falls back to the first list.
+// Never drops tasks: unknown listId falls back to the first list; listId null (受信箱) is preserved.
 export function migrate(d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.tasks)) return null;
   const lastExportAt = d.lastExportAt || null;
@@ -61,7 +61,8 @@ export function migrate(d) {
       .map(l => ({ id: l.id, name: cleanListName(l.name) || 'タスク' }));
     if (!lists.length) lists = defaultLists();
     const ids = new Set(lists.map(l => l.id));
-    const tasks = d.tasks.map(t => fixTask({ note: '', ...t, listId: ids.has(t.listId) ? t.listId : lists[0].id }));
+    // listId null = 受信箱 (inbox) and stays null; only a missing/unknown id falls back to the first list.
+    const tasks = d.tasks.map(t => fixTask({ note: '', ...t, listId: t.listId === null ? null : ids.has(t.listId) ? t.listId : lists[0].id }));
     return withRoutines(d, { version: 2, lists, tasks, lastExportAt });
   }
   return null;
