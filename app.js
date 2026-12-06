@@ -82,17 +82,12 @@ $('toastUndo').onclick = () => {
 const selected = new Set();
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-// 'overdue' also for a timed task whose time today has already passed.
-function effStatus(t) {
-  const st = R.dueStatus(t.dueDate, today);
-  return st === 'today' && t.dueTime && R.isPastDeadline(t, new Date()) ? 'overdue' : st;
-}
 // Refresh the remaining-time labels in place (no re-render).
 function refreshRemain() {
   const now = new Date();
   document.querySelectorAll('.remain[data-id]').forEach(sp => {
     const t = data.tasks.find(x => x.id === sp.dataset.id), r = t && !t.done ? R.remaining(t, now) : null;
-    if (!r) return;
+    if (!r) { sp.remove(); return; } // deadline passed: drop the label (no 超過 display)
     sp.textContent = r.text; sp.className = 'remain lv-' + r.level;
   });
 }
@@ -111,7 +106,7 @@ function taskRow(t, opts = {}) {
   body.setAttribute('role', 'button'); body.tabIndex = 0;
   body.append(el('div', 'title', t.title));
   const meta = el('div', 'meta');
-  const st = t.dueDate ? effStatus(t) : 'none';
+  const st = t.dueDate ? R.dueStatus(t.dueDate, today) : 'none';
   const rem = t.dueDate && !t.done ? R.remaining(t, new Date()) : null;
   if (t.dueDate) {
     const p = t.dueDate.split('-'), tm = t.dueTime ? ' ' + t.dueTime : '';
@@ -311,7 +306,7 @@ function render() {
   const undone = allUndone.filter(t => !nextIds.has(t.id));
   const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
   const urgent = undone.filter(dueNow).sort((a, b) => {
-    const ao = effStatus(a) === 'overdue', bo = effStatus(b) === 'overdue';
+    const ao = R.dueStatus(a.dueDate, today) === 'overdue', bo = R.dueStatus(b.dueDate, today) === 'overdue';
     return (bo - ao) || (a.priority - b.priority) || R.compareDue(a, b);
   });
   const rest = undone.filter(t => !dueNow(t));

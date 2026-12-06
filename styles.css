@@ -1,7 +1,7 @@
 :root {
   --bg: #f4f5f7; --surface: #ffffff; --text: #1b1f24; --muted: #5b6470; --border: #d9dde3;
   --accent: #263241; --accent-text: #ffffff; --ok: #2e7d32; --ok-text: #ffffff;
-  --overdue: #c62828; --today: #b45309; --future: #5b6470;
+  --overdue: #c62828; --today: #1565c0; --future: #5b6470;
   --pc1: #c62828; --pc2: #b45309; --pc3: #6b7380; --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --p1-bg: #fde4e4; --p1-fg: #9b1c1c; --p2-bg: #fdf0c8; --p2-fg: #7a4a00; --p3-bg: #e6e8ec; --p3-fg: #3e4650;
   --danger: #c62828; --toast-bg: #20262d; --toast-fg: #ffffff; --shadow: 0 -2px 12px rgba(0,0,0,.12);
@@ -10,7 +10,7 @@
   :root {
     --bg: #101317; --surface: #1a1f25; --text: #e8ebef; --muted: #a3acb8; --border: #323943;
     --accent: #c9d2de; --accent-text: #11161c; --ok: #66bb6a; --ok-text: #0b1a0c;
-    --overdue: #ff8a80; --today: #ffb455; --future: #a3acb8;
+    --overdue: #ff8a80; --today: #6cb4ff; --future: #a3acb8;
     --pc1: #ff8a80; --pc2: #ffb455; --pc3: #8f99a8; --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23101317' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --p1-bg: #4a1f22; --p1-fg: #ffb4ae; --p2-bg: #46350f; --p2-fg: #ffd98a; --p3-bg: #2c333c; --p3-fg: #c4ccd6;
     --danger: #ff8a80; --toast-bg: #e8ebef; --toast-fg: #14181d; --shadow: 0 -2px 12px rgba(0,0,0,.5);
@@ -63,7 +63,6 @@ section { margin-bottom: 16px; }
 .meta .today { color: var(--today); font-weight: 600; }
 .meta .future { color: var(--future); }
 .meta .remain { color: var(--future); font-size: 12px; }
-.meta .remain.lv-over { color: var(--overdue); font-weight: 700; }
 .meta .remain.lv-soon { color: var(--overdue); }
 .meta .remain.lv-today { color: var(--today); }
 .meta .rep { color: var(--muted); font-size: 13px; }

@@ -136,28 +136,22 @@ const localAt = (date, time) => {
 };
 const dayDiff = (a, b) => { const p = parseDate(a), q = parseDate(b); return Math.round((Date.UTC(q.y, q.m - 1, q.d) - Date.UTC(p.y, p.m - 1, p.d)) / 86400000); };
 
-// Time left until the deadline -> { text, level } (level: over / soon / today / normal), or null without a due date.
-// A carried task is measured against its original deadline (carriedFrom / carriedFromTime).
+// Time left until the deadline -> { text, level } (level: soon / today / normal), or null.
+// Measured from the current dueDate/dueTime. Nothing is shown once the deadline has passed:
+// an overdue one-off task simply becomes today's task (carry-over) and a repeat task moves on when done.
 export function remaining(task, now = new Date()) {
   if (!task || !task.dueDate) return null;
-  const carried = !!task.carriedFrom;
-  const date = carried ? task.carriedFrom : task.dueDate;
-  const time = (carried ? task.carriedFromTime : task.dueTime) || null;
+  const date = task.dueDate, time = task.dueTime || null;
   const today = todayStr(now);
   const MIN = 60000, HOUR = 3600000, DAYMS = 86400000;
   if (!time) {
     const c = dayDiff(today, date); // >0: future
-    if (c < 0) return { text: `${-c}日超過`, level: 'over' };
+    if (c < 0) return null;
     if (c === 0) return { text: '今日中', level: 'today' };
     return { text: `あと${c}日`, level: 'normal' };
   }
   const diff = localAt(date, time).getTime() - now.getTime();
-  if (diff <= 0) {
-    const a = -diff;
-    if (a < HOUR) return { text: `${Math.max(1, Math.floor(a / MIN))}分超過`, level: 'over' };
-    if (a < DAYMS) return { text: `${Math.floor(a / HOUR)}時間超過`, level: 'over' };
-    return { text: `${Math.floor(a / DAYMS)}日超過`, level: 'over' };
-  }
+  if (diff <= 0) return null;
   const level = diff < 3 * HOUR ? 'soon' : date === today ? 'today' : 'normal';
   if (diff < HOUR) return { text: `あと${Math.max(1, Math.ceil(diff / MIN))}分`, level };
   if (diff < DAYMS) {
@@ -165,10 +159,6 @@ export function remaining(task, now = new Date()) {
     return { text: h < 3 && m ? `あと${h}時間${m}分` : `あと${h}時間`, level };
   }
   return { text: `あと${Math.floor(diff / DAYMS)}日`, level };
-}
-export function isPastDeadline(task, now = new Date()) {
-  const r = remaining(task, now);
-  return !!r && r.level === 'over';
 }
 
 export function dueStatus(date, today) {
@@ -245,7 +235,7 @@ export function carryOver(tasks, today, dryRun = false) {
 
 // 「次はこれ」: pick up to `max` open tasks to do next, by local rules only.
 // Score: overdue 100 / today 70 / tomorrow 20, priority 高+40 中+15, carried +15,
-// morning (<12h) repeat tasks due today +10; with `now`, timed tasks today: past +40 / within 3h +25. Tasks scoring below 40 are not suggested.
+// morning (<12h) repeat tasks due today +10; with `now`, timed tasks today within 3h or past their time +25. Tasks scoring below 40 are not suggested.
 export function pickNext(tasks, today, hour = 9, max = 3, now = null) {
   const tomorrow = addDays(today, 1);
   const scored = [];
@@ -256,9 +246,9 @@ export function pickNext(tasks, today, hour = 9, max = 3, now = null) {
     if (st === 'overdue') s += 100; else if (st === 'today') s += 70; else if (t.dueDate === tomorrow) s += 20;
     s += t.priority === 1 ? 40 : t.priority === 2 ? 15 : 0;
     if (t.carried) s += 15;
-    if (now && t.dueDate === today && t.dueTime) { // timed task today: past its time +40, within 3h +25
+    if (now && t.dueDate === today && t.dueTime) { // timed task today: within 3h (or time already passed) +25
       const r = remaining(t, now);
-      if (r && r.level === 'over') s += 40; else if (r && r.level === 'soon') s += 25;
+      if (!r || r.level === 'soon') s += 25;
     }
     if (hour < 12 && t.repeat && (st === 'today' || st === 'overdue')) s += 10;
     if (s >= 40) scored.push({ t, s });

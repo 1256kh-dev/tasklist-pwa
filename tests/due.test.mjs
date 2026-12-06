@@ -27,29 +27,19 @@ t('remaining: tomorrow 10:00 (22h) normal', () => assert.deepEqual(rem({ dueDate
 t('remaining: 24h -> あと1日', () => assert.deepEqual(rem({ dueDate: '2026-12-05', dueTime: '12:00' }), { text: 'あと1日', level: 'normal' }));
 t('remaining: 2.5 days floor', () => assert.deepEqual(rem({ dueDate: '2026-12-07', dueTime: '00:00' }), { text: 'あと2日', level: 'normal' }));
 t('remaining: soon crossing midnight is soon, not today', () => assert.equal(rem({ dueDate: '2026-12-05', dueTime: '01:00' }, at(2026, 12, 4, 23, 0)).level, 'soon'));
-// timed passed
-t('remaining: passed <60min', () => assert.deepEqual(rem({ dueDate: T, dueTime: '11:15' }), { text: '45分超過', level: 'over' }));
-t('remaining: passed exactly now -> 1分超過', () => assert.deepEqual(rem({ dueDate: T, dueTime: '12:00' }), { text: '1分超過', level: 'over' }));
-t('remaining: passed hours', () => assert.deepEqual(rem({ dueDate: T, dueTime: '09:30' }), { text: '2時間超過', level: 'over' }));
-t('remaining: passed 24h+ -> days', () => assert.deepEqual(rem({ dueDate: '2026-12-02', dueTime: '12:00' }), { text: '2日超過', level: 'over' }));
-t('remaining: passed 23h59 -> hours', () => assert.equal(rem({ dueDate: '2026-12-03', dueTime: '12:01' }).text, '23時間超過'));
+// timed passed: no label (no 超過 display)
+t('remaining: passed -> null', () => assert.equal(rem({ dueDate: T, dueTime: '11:15' }), null));
+t('remaining: exactly now -> null', () => assert.equal(rem({ dueDate: T, dueTime: '12:00' }), null));
+t('remaining: passed days ago -> null', () => assert.equal(rem({ dueDate: '2026-12-02', dueTime: '12:00' }), null));
 // date-only
 t('remaining: date-only today', () => assert.deepEqual(rem({ dueDate: T }), { text: '今日中', level: 'today' }));
 t('remaining: date-only today late evening', () => assert.deepEqual(rem({ dueDate: T }, at(2026, 12, 4, 23, 59)), { text: '今日中', level: 'today' }));
 t('remaining: date-only tomorrow', () => assert.deepEqual(rem({ dueDate: '2026-12-05' }), { text: 'あと1日', level: 'normal' }));
 t('remaining: date-only +10 days', () => assert.deepEqual(rem({ dueDate: '2026-12-14' }), { text: 'あと10日', level: 'normal' }));
-t('remaining: date-only yesterday is calendar 1 day', () => assert.deepEqual(rem({ dueDate: '2026-12-03' }, at(2026, 12, 4, 0, 5)), { text: '1日超過', level: 'over' }));
-t('remaining: date-only over across month', () => assert.equal(rem({ dueDate: '2026-11-30' }).text, '4日超過'));
-// carried
-t('remaining: carried date-only uses original', () => assert.deepEqual(rem({ dueDate: '2026-12-05', carried: true, carriedFrom: '2026-12-01' }, at(2026, 12, 5, 9, 0)), { text: '4日超過', level: 'over' }));
-t('remaining: carried timed origin', () => assert.deepEqual(rem({ dueDate: T, carried: true, carriedFrom: T, carriedFromTime: '09:00' }), { text: '3時間超過', level: 'over' }));
-t('remaining: carried w/o carriedFromTime is date-only', () => assert.equal(rem({ dueDate: T, carriedFrom: '2026-12-03', carriedFromTime: null }).text, '1日超過'));
-t('isPastDeadline', () => {
-  assert.equal(R.isPastDeadline({ dueDate: T, dueTime: '11:00' }, NOW), true);
-  assert.equal(R.isPastDeadline({ dueDate: T, dueTime: '13:00' }, NOW), false);
-  assert.equal(R.isPastDeadline({ dueDate: T }, NOW), false);
-  assert.equal(R.isPastDeadline({ dueDate: null }, NOW), false);
-});
+t('remaining: date-only yesterday -> null', () => assert.equal(rem({ dueDate: '2026-12-03' }, at(2026, 12, 4, 0, 5)), null));
+// carried: measured from the current due (today), not the original
+t('remaining: carried task is just today', () => assert.deepEqual(rem({ dueDate: '2026-12-05', carried: true, carriedFrom: '2026-12-01' }, at(2026, 12, 5, 9, 0)), { text: '今日中', level: 'today' }));
+t('remaining: overdue repeat task -> null', () => assert.equal(rem({ dueDate: '2026-12-03', repeat: { type: 'daily' } }), null));
 
 // carryOver
 t('carryOver: keeps original deadline across 2 days', () => {
@@ -111,7 +101,7 @@ t('pickNext: within 3h gets +25, beyond 3h none', () => {
   const soon = k({ title: 'soon', dueDate: T, dueTime: '14:00', createdAt: '2026-11-02' }), far = k({ title: 'far', dueDate: T, dueTime: '20:00', createdAt: '2026-11-01' });
   assert.deepEqual(titles(R.pickNext([far, soon], T, 12, 3, NOW)), ['soon', 'far']);
 });
-t('pickNext: past outranks soon', () => {
+t('pickNext: past ranks with soon (earlier time first)', () => {
   const soon = k({ title: 'soon', dueDate: T, dueTime: '13:00' }), late = k({ title: 'late', dueDate: T, dueTime: '11:00' });
   assert.deepEqual(titles(R.pickNext([soon, late], T, 12, 3, NOW)), ['late', 'soon']);
 });
