@@ -811,8 +811,8 @@ sortSheet.addEventListener('click', e => { if (e.target === sortSheet) sortSheet
 // ---------- auto carry-over of overdue one-off tasks ----------
 function carryNow() {
   const td = R.todayStr();
-  if (!R.carryOver(data.tasks, td, true)) { today = td; return false; }
-  R.carryOver(data.tasks, td); save(); today = td; return true;
+  if (!R.carryOver(data.tasks, td, true) && !R.rollRepeats(data.tasks, td, true)) { today = td; return false; }
+  R.rollRepeats(data.tasks, td); R.carryOver(data.tasks, td); save(); today = td; return true;
 }
 // ---------- lifecycle ----------
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); refreshRemain(); } });

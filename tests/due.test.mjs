@@ -110,5 +110,30 @@ t('pickNext: tie-break by dueTime (no now)', () => {
   assert.deepEqual(titles(R.pickNext([a, b], T, 12, 3)), ['a', 'b']);
 });
 
+// rollRepeats (毎日出るタスクは更新)
+t('rollRepeats: daily overdue -> today, keeps time, no carried mark', () => {
+  const ts = [k({ dueDate: '2026-12-01', dueTime: '08:00', repeat: { type: 'daily' } })];
+  assert.equal(R.rollRepeats(ts, T), 1);
+  assert.equal(ts[0].dueDate, T); assert.equal(ts[0].dueTime, '08:00'); assert.equal(ts[0].carried, undefined);
+});
+t('rollRepeats: weekdays on Sat -> Mon', () => {
+  const ts = [k({ dueDate: '2026-12-04', repeat: { type: 'weekly', weekdays: [1, 2, 3, 4, 5] } })];
+  R.rollRepeats(ts, '2026-12-05'); assert.equal(ts[0].dueDate, '2026-12-07');
+});
+t('rollRepeats: weekly Fri missed -> today if Fri', () => {
+  const ts = [k({ dueDate: '2026-11-27', repeat: { type: 'weekly', weekdays: [5] } })];
+  R.rollRepeats(ts, T); assert.equal(ts[0].dueDate, T);
+});
+t('rollRepeats: monthly/yearly, one-off, done, today untouched', () => {
+  const ts = [k({ dueDate: '2026-12-01', repeat: { type: 'monthly', days: [1] } }), k({ dueDate: '2026-12-01', repeat: { type: 'yearly', month: 12, day: 1 } }),
+    k({ dueDate: '2026-12-01' }), k({ dueDate: '2026-12-01', done: true, repeat: { type: 'daily' } }), k({ dueDate: T, repeat: { type: 'daily' } })];
+  assert.equal(R.rollRepeats(ts, T), 0);
+  assert.deepEqual(ts.map(x => x.dueDate), ['2026-12-01', '2026-12-01', '2026-12-01', '2026-12-01', T]);
+});
+t('rollRepeats: dryRun counts only', () => {
+  const ts = [k({ dueDate: '2026-12-01', repeat: { type: 'daily' } })];
+  assert.equal(R.rollRepeats(ts, T, true), 1); assert.equal(ts[0].dueDate, '2026-12-01');
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -233,6 +233,22 @@ export function carryOver(tasks, today, dryRun = false) {
   return n;
 }
 
+// 繰り返しの更新: an open daily/weekly repeat task (毎日・平日・週末・毎週) whose date has passed is
+// moved to its first occurrence on or after today, like a fresh copy of today's task. No done record
+// is made and no carried mark is set. Monthly/yearly ones are left as they are (shown as today until done).
+// dryRun only counts. Returns the number of tasks changed (or that would change).
+export function rollRepeats(tasks, today, dryRun = false) {
+  let n = 0;
+  for (const t of tasks) {
+    const r = t.repeat;
+    if (t.done || !r || !t.dueDate || compareDates(t.dueDate, today) >= 0) continue;
+    if (r.type !== 'daily' && r.type !== 'weekly') continue;
+    n++;
+    if (!dryRun) { t.dueDate = firstOnOrAfter(r, today); delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; }
+  }
+  return n;
+}
+
 // 「次はこれ」: pick up to `max` open tasks to do next, by local rules only.
 // Score: overdue 100 / today 70 / tomorrow 20, priority 高+40 中+15, carried +15,
 // morning (<12h) repeat tasks due today +10; with `now`, timed tasks today within 3h or past their time +25. Tasks scoring below 40 are not suggested.
