@@ -4,23 +4,30 @@ import * as RT from './routines.js';
 import * as SG from './suggest.js';
 
 const KEY = 'tasklist.v1';
+const BROKEN_KEY = 'tasklist.v1.broken';
 const $ = id => document.getElementById(id);
 const PRI = { 1: '高', 2: '中', 3: '低' };
 const DAY = 86400000;
 
 // ---------- storage ----------
-let data = load();
-function load() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY));
-    const d = L.migrate(raw);
-    if (d) { d.hiddenSugg = L.pruneHidden(d.hiddenSugg, R.todayStr()); return d; } // v1 data is upgraded in memory; written back on the next save
-  } catch (e) {}
-  return L.emptyData();
-}
-function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('保存できませんでした（容量不足の可能性）'); } }
 const lsGet = (k, def = null) => { try { return localStorage.getItem(k) ?? def; } catch (e) { return def; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+// An unreadable stored value is never overwritten: it is copied to BROKEN_KEY and save() is a no-op while loadFailed.
+let loadFailed = false, brokenRaw = null;
+let data = load();
+function load() {
+  const raw = lsGet(KEY);
+  const r = L.readStored(raw, R.todayStr()); // v1 data is upgraded in memory; written back on the next save
+  if (r.failed) {
+    loadFailed = true; brokenRaw = raw;
+    if (lsGet(BROKEN_KEY) !== raw) lsSet(BROKEN_KEY, raw);
+  } else r.data.trash = L.pruneTrash(r.data.trash, Date.now());
+  return r.data;
+}
+function save() {
+  if (loadFailed) return;
+  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('保存できませんでした（容量不足の可能性）'); }
+}
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 const nowIso = () => new Date().toISOString();
 
@@ -42,11 +49,13 @@ function newTask(over) {
 }
 
 // ---------- undo / toast ----------
-let snapshot = null, toastTimer = null;
-const snap = () => JSON.stringify({ lists: data.lists, tasks: data.tasks, routines: data.routines, seasonal: data.seasonal, hiddenSugg: data.hiddenSugg });
+const UNDO_MAX = 3;
+let undoStack = [], toastTimer = null;
+const snap = () => JSON.stringify({ lists: data.lists, tasks: data.tasks, trash: data.trash, routines: data.routines, seasonal: data.seasonal, hiddenSugg: data.hiddenSugg });
+const pushSnap = s => { undoStack.push(s); if (undoStack.length > UNDO_MAX) undoStack.shift(); };
 function mutate(fn, msg) {
   flushPri();
-  snapshot = snap();
+  pushSnap(snap());
   fn();
   save(); render();
   if (msg) showToast(msg);
@@ -61,12 +70,12 @@ function showToast(msg, undoable = true) {
 function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
   flushPri();
-  if (snapshot) {
-    const s = JSON.parse(snapshot); data.lists = s.lists; data.tasks = s.tasks; data.routines = s.routines || []; data.seasonal = s.seasonal || []; data.hiddenSugg = s.hiddenSugg || {}; snapshot = null;
-    if (!validTab(tab)) tab = 'all';
-    save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet();
-  }
-  hideToast();
+  if (!undoStack.length) { hideToast(); return; }
+  const s = JSON.parse(undoStack.pop()); data.lists = s.lists; data.tasks = s.tasks; data.trash = s.trash || []; data.routines = s.routines || []; data.seasonal = s.seasonal || []; data.hiddenSugg = s.hiddenSugg || {};
+  if (!validTab(tab)) tab = 'all';
+  save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet(); if (trashSheet.open) drawTrashSheet();
+  const n = undoStack.length;
+  showToast(n ? `元に戻しました（あと${n}回）` : '元に戻しました', n > 0);
 };
 
 // ---------- render ----------
@@ -146,16 +155,21 @@ function priButton(t, row) {
     row.dataset.p = t.priority; lab(); save();
     showToast('優先度 ' + PRI[t.priority]);
     clearTimeout(priTimer);
-    priTimer = setTimeout(() => { snapshot = priSnap; priSnap = null; priTimer = null; render(); }, 1200);
+    priTimer = setTimeout(() => { flushPri(); render(); }, 1200);
   };
   return b;
 }
-function flushPri() { if (priTimer) { clearTimeout(priTimer); priTimer = null; snapshot = priSnap; priSnap = null; } }
+function flushPri() { if (priTimer) { clearTimeout(priTimer); priTimer = null; if (priSnap) pushSnap(priSnap); priSnap = null; } }
 
 // ---------- swipe = complete, long-press = delete ----------
+// Deleted tasks go to 最近削除 (data.trash) for 14 days.
+function trashTasks(ts) {
+  const at = nowIso();
+  data.trash = L.pruneTrash([...ts.map(task => ({ task, deletedAt: at })), ...data.trash], Date.now());
+}
 function deleteTask(id) {
-  if (!data.tasks.some(x => x.id === id)) return;
-  mutate(() => { data.tasks = data.tasks.filter(x => x.id !== id); }, '削除しました');
+  const t = data.tasks.find(x => x.id === id); if (!t) return;
+  mutate(() => { trashTasks([t]); data.tasks = data.tasks.filter(x => x.id !== id); }, '削除しました');
 }
 let swipeBlockUntil = 0;
 function swipeWrap(row, t) {
@@ -359,7 +373,7 @@ $('bulkDone').onclick = () => {
 };
 $('bulkDel').onclick = () => {
   const ids = new Set(selected), n = ids.size; selected.clear();
-  mutate(() => { data.tasks = data.tasks.filter(t => !ids.has(t.id)); }, `${n}件を削除しました`);
+  mutate(() => { trashTasks(data.tasks.filter(t => ids.has(t.id))); data.tasks = data.tasks.filter(t => !ids.has(t.id)); }, `${n}件を削除しました`);
 };
 function openBulk(kind) {
   const box = $('bulkBody'); box.textContent = '';
@@ -477,13 +491,21 @@ if (SR) {
 
 // ---------- menu ----------
 const menu = $('menu');
-function setMenu(open) { menu.hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open)); }
+function setMenu(open) { menu.hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open)); if (open) refreshMenuInfo(); }
+// Days since the last export (null = never).
+function exportAgo() { return data.lastExportAt ? Math.max(0, Math.floor((Date.now() - Date.parse(data.lastExportAt)) / DAY)) : null; }
+function refreshMenuInfo() {
+  const n = exportAgo();
+  $('infoExport').textContent = '最終書き出し：' + (n == null ? 'なし' : n === 0 ? '今日' : n + '日前');
+  $('infoPersist').textContent = 'データ保護：不明';
+  try { navigator.storage.persisted().then(p => { $('infoPersist').textContent = 'データ保護：' + (p ? '許可' : '未許可'); }).catch(() => {}); } catch (e) {}
+}
 $('menuBtn').onclick = e => { e.stopPropagation(); setMenu(menu.hidden); };
 document.addEventListener('click', e => { if (!menu.contains(e.target)) setMenu(false); });
 menu.onclick = e => {
   const act = e.target.dataset && e.target.dataset.act; if (!act) return;
   setMenu(false);
-  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone, lists: openListSheet, seasonal: openSeasonalSheet })[act]();
+  ({ export: doExport, import: () => $('importFile').click(), notify: askNotify, clearDone, lists: openListSheet, seasonal: openSeasonalSheet, trash: openTrashSheet })[act]();
 };
 
 function clearDone() {
@@ -495,15 +517,19 @@ function clearDone() {
 
 // ---------- export / import ----------
 function doExport() {
+  if (loadFailed) { showToast('保存データを読み込めていないため書き出せません（上の［退避データを書き出す］を使ってください）', false); return; }
   data.lastExportAt = nowIso(); save();
+  try { navigator.storage.persist().catch(() => {}); } catch (e) {}
+  download(JSON.stringify(data, null, 2), 'tasks');
+  render();
+}
+function download(text, prefix) {
   const d = new Date(), p = n => String(n).padStart(2, '0');
-  const name = `tasks-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.json`;
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const name = `${prefix}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.json`;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name;
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  render();
 }
 function validTask(t) {
   return t && typeof t.id === 'string' && typeof t.title === 'string' && t.title &&
@@ -521,7 +547,8 @@ $('importFile').onchange = async e => {
     if (!confirm(`現在のデータを置き換えて ${m.tasks.length}件 を読み込みますか？`)) return;
     const n = nowIso();
     mutate(() => {
-      data.lists = m.lists;
+      loadFailed = false; // a good file replaces the unreadable data: saving resumes
+      data.lists = m.lists; data.trash = L.pruneTrash(m.trash, Date.now());
       data.tasks = m.tasks.map(t => ({ repeat: null, doneAt: null, createdAt: n, updatedAt: n, ...t }));
       data.lastExportAt = m.lastExportAt;
       data.routines = m.routines; data.routinesSeeded = true;
@@ -532,12 +559,21 @@ $('importFile').onchange = async e => {
 
 // ---------- backup banner ----------
 function updateBanner() {
-  let show = data.tasks.length > 0;
-  if (show && data.lastExportAt) show = Date.now() - Date.parse(data.lastExportAt) > 30 * DAY;
+  $('failBanner').hidden = !loadFailed;
+  $('failMsg').textContent = '保存データを読み込めませんでした。' + (lsGet(BROKEN_KEY) === brokenRaw ? '元のデータは退避してあります。' : '元のデータの退避に失敗しました（書き出しは可能です）。') + 'この状態での変更は保存されません。';
+  let show = data.tasks.length > 0 && !loadFailed;
+  const ago = exportAgo();
+  if (show && ago != null) show = ago >= 7;
   const dis = +lsGet('tasklist.bannerDismissed', 0);
-  if (show && dis && Date.now() - dis < 7 * DAY) show = false;
+  if (show && dis && Date.now() - dis < 3 * DAY) show = false;
   $('banner').hidden = !show;
+  $('bannerMsg').textContent = 'バックアップを書き出しましょう（' + (ago == null ? 'まだ書き出していません' : `最終書き出し：${ago}日前`) + '）';
 }
+$('failExport').onclick = () => download(brokenRaw, 'tasks-broken');
+$('failReset').onclick = () => {
+  if (!confirm('新しく始めますか？ 以降の変更は保存されます。元のデータは退避したままです。')) return;
+  loadFailed = false; save(); render();
+};
 $('bannerExport').onclick = doExport;
 $('bannerClose').onclick = () => { lsSet('tasklist.bannerDismissed', String(Date.now())); updateBanner(); };
 
@@ -717,7 +753,7 @@ $('gcalBtn').onclick = () => {
 };
 $('delTop').onclick = () => {
   sheet.close();
-  mutate(() => { data.tasks = data.tasks.filter(t => t.id !== editingId); }, '削除しました');
+  deleteTask(editingId);
 };
 
 // ---------- sort sheet (振り分け) ----------
@@ -805,6 +841,7 @@ function deleteList(id, msg) {
   if (n && !confirm(msg ? msg(n) : `このリストのタスク ${n}件 も一緒に削除されます。よろしいですか？`)) return;
   mutate(() => {
     data.lists = data.lists.filter(l => l.id !== id);
+    trashTasks(data.tasks.filter(t => t.listId === id));
     data.tasks = data.tasks.filter(t => t.listId !== id);
     if (tab === id) { tab = 'all'; lsSet('tasklist.tab', tab); }
   }, 'リストを削除しました');
@@ -948,3 +985,34 @@ $('seasonalForm').onsubmit = e => {
   mutate(() => { data.seasonal = [...data.seasonal, item]; }, '追加しました');
   sMonths = new Set(); $('sTitle').value = ''; drawSeasonalSheet();
 };
+
+// ---------- recently deleted (最近削除) ----------
+const trashSheet = $('trashSheet');
+const dateText = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()}`; };
+function drawTrashSheet() {
+  const box = $('trashRows'); box.textContent = '';
+  const items = [...data.trash].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  if (!items.length) box.append(el('p', 'empty', '最近削除したタスクはありません（14日間保存）'));
+  items.forEach(x => {
+    const row = el('div', 'list-row seasonal-row');
+    const tx = el('div', 'stxt'); tx.append(el('div', 'stitle', x.task.title), el('div', 'smeta', dateText(x.deletedAt) + ' に削除'));
+    const b = el('button', 'btn', '戻す'); b.type = 'button'; b.setAttribute('aria-label', x.task.title + ' を戻す');
+    b.onclick = () => restoreTask(x.task.id);
+    row.append(tx, b); box.append(row);
+  });
+}
+function restoreTask(id) {
+  const x = data.trash.find(y => y.task.id === id); if (!x) return;
+  mutate(() => {
+    data.trash = data.trash.filter(y => y !== x);
+    if (data.tasks.some(t => t.id === id)) return;
+    const t = { ...x.task, updatedAt: nowIso() };
+    if (t.listId != null && !data.lists.some(l => l.id === t.listId)) t.listId = null; // its list is gone -> 受信箱
+    data.tasks.push(t);
+  }, '戻しました');
+  drawTrashSheet();
+}
+function openTrashSheet() { hideToast(); drawTrashSheet(); trashSheet.append($('toast')); trashSheet.showModal(); }
+trashSheet.addEventListener('close', () => { hideToast(); document.body.append($('toast')); });
+$('trashClose').onclick = () => trashSheet.close();
+trashSheet.addEventListener('click', e => { if (e.target === trashSheet) trashSheet.close(); });

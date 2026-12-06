@@ -258,3 +258,8 @@ section.next .card.sugg { margin-top: 6px; background: transparent; border-style
 .monthgrid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .monthgrid button { min-width: 0; min-height: 44px; padding: 0; border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 10px; font-weight: 600; }
 .monthgrid button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+
+/* safety: load-failure banner, menu info rows */
+.banner.fail { border-left-color: var(--danger); flex-wrap: wrap; padding: 8px 8px 8px 12px; }
+.banner.fail span { flex: 1 1 100%; }
+.menu-info { padding: 8px 16px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }

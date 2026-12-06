@@ -1,4 +1,4 @@
-const CACHE = 'tasklist-v13';
+const CACHE = 'tasklist-v14';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'recur.js', 'lists.js', 'routines.js', 'suggest.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 

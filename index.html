@@ -17,10 +17,12 @@
     <button id="routineBtn" class="btn small top-btn" type="button">▶ ルーティン</button>
     <button id="menuBtn" class="icon-btn" aria-label="メニュー" aria-haspopup="true" aria-expanded="false">⋯</button>
     <div id="menu" class="menu" hidden>
+      <div class="menu-info"><div id="infoExport"></div><div id="infoPersist"></div></div>
       <button data-act="export">書き出し（バックアップ）</button>
       <button data-act="import">読み込み</button>
       <button data-act="lists">リストの管理</button>
       <button data-act="seasonal">時期のおすすめ</button>
+      <button data-act="trash">最近削除</button>
       <button data-act="notify">通知を許可</button>
       <button data-act="clearDone">済をすべて削除</button>
     </div>
@@ -38,8 +40,13 @@
     </div>
     <button type="button" id="densityBtn" class="chip-btn" aria-pressed="true">詰めて表示</button>
   </div>
+  <div id="failBanner" class="banner fail" role="alert" hidden>
+    <span id="failMsg"></span>
+    <button id="failExport" class="btn small" type="button">退避データを書き出す</button>
+    <button id="failReset" class="btn small" type="button">新しく始める</button>
+  </div>
   <div id="banner" class="banner" hidden>
-    <span>バックアップを書き出しましょう</span>
+    <span id="bannerMsg">バックアップを書き出しましょう</span>
     <button id="bannerExport" class="btn small">書き出す</button>
     <button id="bannerClose" class="icon-btn small" aria-label="閉じる">×</button>
   </div>
@@ -150,6 +157,11 @@
     <button type="submit" class="btn primary">追加</button>
   </form>
   <div class="actions"><button type="button" id="seasonalClose" class="btn">閉じる</button></div>
+</dialog>
+<dialog id="trashSheet" class="sheet">
+  <h2>最近削除</h2>
+  <div id="trashRows" class="list-rows"></div>
+  <div class="actions"><button type="button" id="trashClose" class="btn">閉じる</button></div>
 </dialog>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <script type="module" src="app.js"></script>

@@ -52,9 +52,33 @@ function withSeasonal(d, out) {
   if (d.seasonalSeeded) return { ...out, seasonal: [], seasonalSeeded: true, hiddenSugg };
   return { ...out, seasonal: exampleSeasonal(), seasonalSeeded: true, hiddenSugg };
 }
+// 最近削除: [{ task, deletedAt(ISO) }], kept 14 days / at most 200, newest first.
+export const TRASH_DAYS = 14;
+export const MAX_TRASH = 200;
+export function normaliseTrash(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(x => x && typeof x === 'object' && x.task && typeof x.task === 'object' && typeof x.task.id === 'string' && x.task.id
+    && typeof x.task.title === 'string' && x.task.title && typeof x.deletedAt === 'string' && !isNaN(Date.parse(x.deletedAt)))
+    .map(x => ({ task: fixTask({ note: '', ...x.task }), deletedAt: x.deletedAt }));
+}
+export function pruneTrash(trash, nowMs) {
+  const limit = TRASH_DAYS * 86400000;
+  return (Array.isArray(trash) ? trash : []).filter(x => x && nowMs - Date.parse(x.deletedAt) <= limit) // NaN compares false -> dropped
+    .sort((a, b) => Date.parse(b.deletedAt) - Date.parse(a.deletedAt)).slice(0, MAX_TRASH);
+}
+// Read the stored string. failed=true means a value exists but is unreadable: the caller must not overwrite it.
+export function readStored(raw, today) {
+  if (raw == null || !String(raw).trim()) return { data: emptyData(), failed: false };
+  try {
+    const d = migrate(JSON.parse(raw));
+    if (d) { d.hiddenSugg = pruneHidden(d.hiddenSugg, today); return { data: d, failed: false }; }
+  } catch (e) {}
+  return { data: emptyData(), failed: true };
+}
+
 export function emptyData() {
   const lists = defaultLists();
-  return { version: 2, lists, tasks: [], lastExportAt: null, routines: [exampleRoutine(lists[0].id)], routinesSeeded: true,
+  return { version: 2, lists, tasks: [], trash: [], lastExportAt: null, routines: [exampleRoutine(lists[0].id)], routinesSeeded: true,
     seasonal: exampleSeasonal(), seasonalSeeded: true, hiddenSugg: {} };
 }
 
@@ -88,7 +112,7 @@ export function migrate(d) {
       const { category, ...rest } = t;
       return fixTask({ note: '', ...rest, listId: category === 'private' ? b.id : a.id });
     });
-    return withSeasonal(d, withRoutines(d, { version: 2, lists: [a, b], tasks, lastExportAt }));
+    return withSeasonal(d, withRoutines(d, { version: 2, lists: [a, b], tasks, trash: normaliseTrash(d.trash), lastExportAt }));
   }
   if (d.version === 2 && Array.isArray(d.lists)) {
     const seen = new Set();
@@ -98,7 +122,7 @@ export function migrate(d) {
     const ids = new Set(lists.map(l => l.id));
     // listId null = 受信箱 (inbox) and stays null; only a missing/unknown id falls back to the first list.
     const tasks = d.tasks.map(t => fixTask({ note: '', ...t, listId: t.listId === null ? null : ids.has(t.listId) ? t.listId : lists[0].id }));
-    return withSeasonal(d, withRoutines(d, { version: 2, lists, tasks, lastExportAt }));
+    return withSeasonal(d, withRoutines(d, { version: 2, lists, tasks, trash: normaliseTrash(d.trash), lastExportAt }));
   }
   return null;
 }
