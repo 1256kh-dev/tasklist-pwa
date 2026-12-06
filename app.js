@@ -82,11 +82,16 @@ $('toastUndo').onclick = () => {
 const selected = new Set();
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
+// Display view of the due: an open task whose date has passed (e.g. a repeat task not yet done)
+// is shown simply as today's task — no past date, no red, no lateness wording.
+function dueView(t) {
+  return !t.done && t.dueDate && R.dueStatus(t.dueDate, today) === 'overdue' ? { ...t, dueDate: today, dueTime: null } : t;
+}
 // Refresh the remaining-time labels in place (no re-render).
 function refreshRemain() {
   const now = new Date();
   document.querySelectorAll('.remain[data-id]').forEach(sp => {
-    const t = data.tasks.find(x => x.id === sp.dataset.id), r = t && !t.done ? R.remaining(t, now) : null;
+    const t = data.tasks.find(x => x.id === sp.dataset.id), r = t && !t.done ? R.remaining(dueView(t), now) : null;
     if (!r) { sp.remove(); return; } // deadline passed: drop the label (no 超過 display)
     sp.textContent = r.text; sp.className = 'remain lv-' + r.level;
   });
@@ -106,18 +111,19 @@ function taskRow(t, opts = {}) {
   body.setAttribute('role', 'button'); body.tabIndex = 0;
   body.append(el('div', 'title', t.title));
   const meta = el('div', 'meta');
-  const st = t.dueDate ? R.dueStatus(t.dueDate, today) : 'none';
-  const rem = t.dueDate && !t.done ? R.remaining(t, new Date()) : null;
-  if (t.dueDate) {
-    const p = t.dueDate.split('-'), tm = t.dueTime ? ' ' + t.dueTime : '';
-    meta.append(el('span', 'due ' + st + (t.carried ? ' carried' : ''), (R.dueStatus(t.dueDate, today) === 'today' ? '今日' : `${+p[1]}/${+p[2]}`) + tm));
+  const v = dueView(t);
+  const st = v.dueDate ? R.dueStatus(v.dueDate, today) : 'none';
+  const rem = v.dueDate && !t.done ? R.remaining(v, new Date()) : null;
+  if (v.dueDate) {
+    const p = v.dueDate.split('-'), tm = v.dueTime ? ' ' + v.dueTime : '';
+    meta.append(el('span', 'due ' + st + (t.carried ? ' carried' : ''), (st === 'today' ? '今日' : `${+p[1]}/${+p[2]}`) + tm));
   }
   if (rem) { const rs = el('span', 'remain lv-' + rem.level, rem.text); rs.dataset.id = t.id; meta.append(rs); }
   if (t.repeat) { const rp = el('span', 'rep', '↻'); rp.setAttribute('aria-label', R.repeatLabel(t.repeat)); meta.append(rp); }
   if (tab === 'all') { const nm = t.listId == null ? '受信箱' : listName(t.listId); if (nm) { const tg = el('span', 'tag' + (t.listId == null ? ' inbox' : ''), nm); tg.title = nm; meta.append(tg); } }
   row.dataset.p = t.priority;
   body.setAttribute('aria-label', [t.title, '優先度 ' + PRI[t.priority],
-    t.dueDate ? (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '期限 ') + R.formatDueTime(t.dueDate, t.dueTime) : '',
+    v.dueDate ? (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '期限 ') + R.formatDueTime(v.dueDate, v.dueTime) : '',
     rem ? rem.text : '',
     t.repeat ? R.repeatLabel(t.repeat) : '', t.note ? 'メモあり' : ''].filter(Boolean).join('、'));
   if (meta.children.length) body.append(meta);
@@ -331,7 +337,7 @@ function render() {
     });
   } else {
     if (urgent.length) {
-      list.append(section(`今日・期限切れ (${urgent.length})`, urgent));
+      list.append(section(`今日 (${urgent.length})`, urgent));
     }
     [1, 2, 3].forEach(p => {
       const ts = rest.filter(t => t.priority === p).sort(byDue);
@@ -606,7 +612,7 @@ async function maybeNotify() {
     const reg = await navigator.serviceWorker.getRegistration();
     if (!reg) return;
     lsSet('tasklist.notifiedOn', today);
-    await reg.showNotification(`今日・期限切れのタスク ${items.length}件`, {
+    await reg.showNotification(`今日のタスク ${items.length}件`, {
       body: items.slice(0, 3).map(t => t.title).join('\n'), icon: 'icons/icon-192.png', tag: 'tasklist-daily'
     });
   } catch (e) {}
