@@ -45,7 +45,7 @@ const inboxCount = () => data.tasks.filter(t => t.listId == null && !t.done).len
 
 function newTask(over) {
   const n = nowIso();
-  return { id: uid(), title: '', note: '', listId: targetListId(), priority: 2, dueDate: null, repeat: null, done: false, doneAt: null, createdAt: n, updatedAt: n, ...over };
+  return { id: uid(), title: '', note: '', listId: targetListId(), priority: 2, dueDate: null, dueTime: null, repeat: null, done: false, doneAt: null, createdAt: n, updatedAt: n, ...over };
 }
 
 // ---------- undo / toast ----------
@@ -82,6 +82,21 @@ $('toastUndo').onclick = () => {
 const selected = new Set();
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
+// 'overdue' also for a timed task whose time today has already passed.
+function effStatus(t) {
+  const st = R.dueStatus(t.dueDate, today);
+  return st === 'today' && t.dueTime && R.isPastDeadline(t, new Date()) ? 'overdue' : st;
+}
+// Refresh the remaining-time labels in place (no re-render).
+function refreshRemain() {
+  const now = new Date();
+  document.querySelectorAll('.remain[data-id]').forEach(sp => {
+    const t = data.tasks.find(x => x.id === sp.dataset.id), r = t && !t.done ? R.remaining(t, now) : null;
+    if (!r) return;
+    sp.textContent = r.text; sp.className = 'remain lv-' + r.level;
+  });
+}
+
 function taskRow(t, opts = {}) {
   const row = el('div', 'task' + (t.done ? ' done' : ''));
   // A real <button> (not a styled checkbox input): reliable tap target on Android, >=44px hit area.
@@ -96,16 +111,19 @@ function taskRow(t, opts = {}) {
   body.setAttribute('role', 'button'); body.tabIndex = 0;
   body.append(el('div', 'title', t.title));
   const meta = el('div', 'meta');
-  const st = t.dueDate ? R.dueStatus(t.dueDate, today) : 'none';
+  const st = t.dueDate ? effStatus(t) : 'none';
+  const rem = t.dueDate && !t.done ? R.remaining(t, new Date()) : null;
   if (t.dueDate) {
-    const p = t.dueDate.split('-');
-    meta.append(el('span', st + (t.carried ? ' carried' : ''), st === 'today' ? '今日' : `${+p[1]}/${+p[2]}`));
+    const p = t.dueDate.split('-'), tm = t.dueTime ? ' ' + t.dueTime : '';
+    meta.append(el('span', 'due ' + st + (t.carried ? ' carried' : ''), (R.dueStatus(t.dueDate, today) === 'today' ? '今日' : `${+p[1]}/${+p[2]}`) + tm));
   }
+  if (rem) { const rs = el('span', 'remain lv-' + rem.level, rem.text); rs.dataset.id = t.id; meta.append(rs); }
   if (t.repeat) { const rp = el('span', 'rep', '↻'); rp.setAttribute('aria-label', R.repeatLabel(t.repeat)); meta.append(rp); }
   if (tab === 'all') { const nm = t.listId == null ? '受信箱' : listName(t.listId); if (nm) { const tg = el('span', 'tag' + (t.listId == null ? ' inbox' : ''), nm); tg.title = nm; meta.append(tg); } }
   row.dataset.p = t.priority;
   body.setAttribute('aria-label', [t.title, '優先度 ' + PRI[t.priority],
-    t.dueDate ? (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '期限 ') + R.formatDue(t.dueDate, today) : '',
+    t.dueDate ? (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '期限 ') + R.formatDueTime(t.dueDate, t.dueTime) : '',
+    rem ? rem.text : '',
     t.repeat ? R.repeatLabel(t.repeat) : '', t.note ? 'メモあり' : ''].filter(Boolean).join('、'));
   if (meta.children.length) body.append(meta);
   if (t.note) {
@@ -288,16 +306,16 @@ function render() {
   for (const id of [...selected]) if (!data.tasks.some(x => x.id === id)) selected.delete(id);
   const mine = data.tasks.filter(t => tab === 'all' || (tab === 'inbox' ? t.listId == null : t.listId === tab));
   const allUndone = mine.filter(t => !t.done);
-  const next = R.pickNext(allUndone, today, new Date().getHours());
+  const next = R.pickNext(allUndone, today, new Date().getHours(), 3, new Date());
   const nextIds = new Set(next.map(t => t.id));
   const undone = allUndone.filter(t => !nextIds.has(t.id));
   const dueNow = t => ['overdue', 'today'].includes(R.dueStatus(t.dueDate, today));
   const urgent = undone.filter(dueNow).sort((a, b) => {
-    const ao = R.dueStatus(a.dueDate, today) === 'overdue', bo = R.dueStatus(b.dueDate, today) === 'overdue';
-    return (bo - ao) || (a.priority - b.priority) || R.compareDates(a.dueDate, b.dueDate);
+    const ao = effStatus(a) === 'overdue', bo = effStatus(b) === 'overdue';
+    return (bo - ao) || (a.priority - b.priority) || R.compareDue(a, b);
   });
   const rest = undone.filter(t => !dueNow(t));
-  const byDue = (a, b) => (a.dueDate ? (b.dueDate ? R.compareDates(a.dueDate, b.dueDate) : -1) : (b.dueDate ? 1 : 0)) || a.createdAt.localeCompare(b.createdAt);
+  const byDue = (a, b) => (a.dueDate ? (b.dueDate ? R.compareDue(a, b) : -1) : (b.dueDate ? 1 : 0)) || a.createdAt.localeCompare(b.createdAt);
   const done = mine.filter(t => t.done).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
 
   const sugg = tab === 'all' ? SG.suggestions({ tasks: data.tasks, seasonal: data.seasonal, hidden: data.hiddenSugg, today }) : [];
@@ -342,10 +360,10 @@ function toggleIn(t) {
   const n = nowIso();
   if (t.done) { t.done = false; t.doneAt = null; t.updatedAt = n; }
   else if (t.repeat) {
-    data.tasks.push({ ...t, id: uid(), repeat: null, done: true, doneAt: n, updatedAt: n, carried: undefined });
+    data.tasks.push({ ...t, id: uid(), repeat: null, done: true, doneAt: n, updatedAt: n, carried: undefined, carriedFrom: undefined, carriedFromTime: undefined });
     t.dueDate = R.nextDue(t.repeat, t.dueDate, R.todayStr()); t.updatedAt = n;
   } else { t.done = true; t.doneAt = n; t.updatedAt = n; }
-  delete t.carried; delete t.carriedFrom;
+  delete t.carried; delete t.carriedFrom; delete t.carriedFromTime;
 }
 function toggle(id) {
   const t = data.tasks.find(x => x.id === id); if (!t) return;
@@ -391,11 +409,11 @@ function openBulk(kind) {
     const chips = el('div', 'chips quick');
     [['today', '今日'], ['tomorrow', '明日'], ['none', 'なし']].forEach(([q, nm]) => {
       const b = el('button', null, nm); b.type = 'button';
-      b.onclick = () => { const d = R.quickDue(q, R.todayStr()); bulkSheet.close(); bulkApply(t => { t.dueDate = d; delete t.carried; delete t.carriedFrom; t.updatedAt = nowIso(); }, '期限を変更しました'); };
+      b.onclick = () => { const d = R.quickDue(q, R.todayStr()); bulkSheet.close(); bulkApply(t => { t.dueDate = d; if (!d) t.dueTime = null; delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; t.updatedAt = nowIso(); }, '期限を変更しました'); };
       chips.append(b);
     });
     const inp = el('input'); inp.type = 'date'; inp.setAttribute('aria-label', '日付');
-    inp.onchange = () => { if (!inp.value) return; const d = inp.value; bulkSheet.close(); bulkApply(t => { t.dueDate = d; delete t.carried; delete t.carriedFrom; t.updatedAt = nowIso(); }, '期限を変更しました'); };
+    inp.onchange = () => { if (!inp.value) return; const d = inp.value; bulkSheet.close(); bulkApply(t => { t.dueDate = d; if (!d) t.dueTime = null; delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; t.updatedAt = nowIso(); }, '期限を変更しました'); };
     const f = el('div', 'field'); f.append(el('span', null, '日付を選ぶ'), inp);
     box.append(chips, f);
   }
@@ -534,7 +552,8 @@ function download(text, prefix) {
 function validTask(t) {
   return t && typeof t.id === 'string' && typeof t.title === 'string' && t.title &&
     [1, 2, 3].includes(t.priority) &&
-    (t.dueDate === null || /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) && typeof t.done === 'boolean';
+    (t.dueDate === null || /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) && typeof t.done === 'boolean' &&
+    (t.dueTime == null || /^\d{2}:\d{2}$/.test(t.dueTime));
 }
 $('importFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -672,7 +691,7 @@ function prefillDue() {
   if (!r || (r.type === 'weekly' && !r.weekdays.length) || (r.type === 'monthly' && !R.monthlyDays(r).length)) return;
   if (!draft.dueDate || dueAuto) {
     draft.dueDate = R.firstOnOrAfter(r, R.todayStr()); dueAuto = true;
-    $('fDue').value = draft.dueDate;
+    $('fDue').value = draft.dueDate; syncTime();
   }
 }
 let weeklyCustom = false;
@@ -709,7 +728,7 @@ function openSheet(task, fresh) {
   draft = JSON.parse(JSON.stringify(task || fresh));
   dueAuto = false;
   $('sheetTitle').textContent = task ? 'タスクの編集' : 'タスクの詳細';
-  $('fTitle').value = draft.title; $('fDue').value = draft.dueDate || '';
+  $('fTitle').value = draft.title; $('fDue').value = draft.dueDate || ''; $('fTime').value = draft.dueDate && draft.dueTime ? draft.dueTime : ''; syncTime();
   $('fNote').value = draft.note || ''; growNote();
   $('editActions').hidden = !task;
   $('delTop').hidden = !task;
@@ -724,10 +743,13 @@ $('fQuick').onclick = e => {
   const q = e.target.dataset && e.target.dataset.q; if (!q) return;
   draft.dueDate = R.quickDue(q, R.todayStr()); dueAuto = false;
   $('fDue').value = draft.dueDate || '';
+  if (!draft.dueDate) $('fTime').value = ''; // keep the time otherwise
+  syncTime();
 };
 sheet.addEventListener('close', stopVoice);
-$('fDue').onchange = () => { draft.dueDate = $('fDue').value || null; dueAuto = false; };
-$('fDueClear').onclick = () => { draft.dueDate = null; $('fDue').value = ''; dueAuto = false; };
+const syncTime = () => { $('fTime').disabled = !$('fDue').value; };
+$('fDue').onchange = () => { draft.dueDate = $('fDue').value || null; if (!draft.dueDate) $('fTime').value = ''; dueAuto = false; syncTime(); };
+$('fDueClear').onclick = () => { draft.dueDate = null; $('fDue').value = ''; $('fTime').value = ''; dueAuto = false; syncTime(); };
 $('sheetCancel').onclick = () => sheet.close();
 sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
 $('sheetForm').onsubmit = e => {
@@ -736,19 +758,19 @@ $('sheetForm').onsubmit = e => {
   if (!title) { $('fTitle').focus(); return; }
   if (draft.repeat && draft.repeat.type === 'weekly' && !draft.repeat.weekdays.length) { alert('曜日を選んでください'); return; }
   if (draft.repeat && draft.repeat.type === 'monthly' && !R.monthlyDays(draft.repeat).length) { alert('日を選んでください'); return; }
-  draft.title = title; draft.dueDate = $('fDue').value || null; draft.note = $('fNote').value.trim().slice(0, 2000);
+  draft.title = title; draft.dueDate = $('fDue').value || null; draft.dueTime = draft.dueDate ? ($('fTime').value || null) : null; draft.note = $('fNote').value.trim().slice(0, 2000);
   mutate(() => {
     const n = nowIso();
     if (editingId) {
       const t = data.tasks.find(x => x.id === editingId);
-      if (t) { if (t.dueDate !== draft.dueDate) { delete t.carried; delete t.carriedFrom; } Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, repeat: draft.repeat, updatedAt: n }); }
+      if (t) { if (t.dueDate !== draft.dueDate || (t.dueTime || null) !== draft.dueTime) { delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; } Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime, repeat: draft.repeat, updatedAt: n }); }
     } else data.tasks.push({ ...draft, updatedAt: n });
   });
   if (!editingId) $('addInput').value = '';
   sheet.close();
 };
 $('gcalBtn').onclick = () => {
-  const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null, note: $('fNote').value.trim() };
+  const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null, dueTime: $('fDue').value ? ($('fTime').value || null) : null, note: $('fNote').value.trim() };
   window.open(R.googleCalendarUrl(t), '_blank', 'noopener');
 };
 $('delTop').onclick = () => {
@@ -778,7 +800,7 @@ function openSortSheet(id) {
 $('sortDue').onclick = e => {
   const q = e.target.dataset && e.target.dataset.q; if (!q) return;
   const t = data.tasks.find(x => x.id === sortId); if (!t) return;
-  mutate(() => { t.dueDate = R.quickDue(q, R.todayStr()); t.updatedAt = nowIso(); }, `期限を ${R.formatDue(R.quickDue(q, R.todayStr()))} にしました`);
+  mutate(() => { t.dueDate = R.quickDue(q, R.todayStr()); if (!t.dueDate) t.dueTime = null; delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; t.updatedAt = nowIso(); }, `期限を ${R.formatDue(R.quickDue(q, R.todayStr()))} にしました`);
   drawSortSheet();
 };
 $('sortClose').onclick = () => sortSheet.close();
@@ -792,8 +814,8 @@ function carryNow() {
   R.carryOver(data.tasks, td); save(); today = td; return true;
 }
 // ---------- lifecycle ----------
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); } });
-setInterval(() => { if (R.todayStr() !== today && carryNow() !== undefined) render(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); refreshRemain(); } });
+setInterval(() => { if (R.todayStr() !== today && carryNow() !== undefined) render(); else refreshRemain(); }, 60000);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {
   // When an updated worker takes over, reload once so the new files are used right away.

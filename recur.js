@@ -115,6 +115,62 @@ export function formatDue(date, today) {
   return `${m}/${d}(${WD[weekdayOf(date)]})`;
 }
 
+export function formatDueTime(date, time) {
+  if (!date) return '';
+  return formatDue(date) + (time ? ' ' + time : '');
+}
+
+// Order by (dueDate, dueTime): undated last-equal (0), timed before untimed on the same date.
+export function compareDue(a, b) {
+  const c = compareDates(a.dueDate, b.dueDate);
+  if (c) return c;
+  const ta = a.dueDate && a.dueTime ? a.dueTime : null, tb = b.dueDate && b.dueTime ? b.dueTime : null;
+  if (ta && tb) return compareDates(ta, tb);
+  return ta ? -1 : tb ? 1 : 0;
+}
+
+const localAt = (date, time) => {
+  const { y, m, d } = parseDate(date);
+  const [hh, mm] = time ? time.split(':').map(Number) : [0, 0];
+  return new Date(y, m - 1, d, hh, mm);
+};
+const dayDiff = (a, b) => { const p = parseDate(a), q = parseDate(b); return Math.round((Date.UTC(q.y, q.m - 1, q.d) - Date.UTC(p.y, p.m - 1, p.d)) / 86400000); };
+
+// Time left until the deadline -> { text, level } (level: over / soon / today / normal), or null without a due date.
+// A carried task is measured against its original deadline (carriedFrom / carriedFromTime).
+export function remaining(task, now = new Date()) {
+  if (!task || !task.dueDate) return null;
+  const carried = !!task.carriedFrom;
+  const date = carried ? task.carriedFrom : task.dueDate;
+  const time = (carried ? task.carriedFromTime : task.dueTime) || null;
+  const today = todayStr(now);
+  const MIN = 60000, HOUR = 3600000, DAYMS = 86400000;
+  if (!time) {
+    const c = dayDiff(today, date); // >0: future
+    if (c < 0) return { text: `${-c}日超過`, level: 'over' };
+    if (c === 0) return { text: '今日中', level: 'today' };
+    return { text: `あと${c}日`, level: 'normal' };
+  }
+  const diff = localAt(date, time).getTime() - now.getTime();
+  if (diff <= 0) {
+    const a = -diff;
+    if (a < HOUR) return { text: `${Math.max(1, Math.floor(a / MIN))}分超過`, level: 'over' };
+    if (a < DAYMS) return { text: `${Math.floor(a / HOUR)}時間超過`, level: 'over' };
+    return { text: `${Math.floor(a / DAYMS)}日超過`, level: 'over' };
+  }
+  const level = diff < 3 * HOUR ? 'soon' : date === today ? 'today' : 'normal';
+  if (diff < HOUR) return { text: `あと${Math.max(1, Math.ceil(diff / MIN))}分`, level };
+  if (diff < DAYMS) {
+    const h = Math.floor(diff / HOUR), m = Math.floor((diff % HOUR) / MIN);
+    return { text: h < 3 && m ? `あと${h}時間${m}分` : `あと${h}時間`, level };
+  }
+  return { text: `あと${Math.floor(diff / DAYMS)}日`, level };
+}
+export function isPastDeadline(task, now = new Date()) {
+  const r = remaining(task, now);
+  return !!r && r.level === 'over';
+}
+
 export function dueStatus(date, today) {
   if (!date) return 'none';
   const c = compareDates(date, today);
@@ -144,10 +200,18 @@ export function repeatLabel(repeat) {
 export function googleCalendarUrl(task, today = todayStr()) {
   const start = task.dueDate || today;
   const compact = s => s.replace(/-/g, '');
+  let dates = compact(start) + '/' + compact(addDays(start, 1));
+  if (task.dueTime && /^\d{2}:\d{2}$/.test(task.dueTime)) {
+    // Timed event of 30 minutes; no "Z" so Google Calendar uses the user's own timezone.
+    const { y, m, d } = parseDate(start), [hh, mm] = task.dueTime.split(':').map(Number);
+    const f = ms => { const t = new Date(ms); return fmt(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()).replace(/-/g, '') + 'T' + pad(t.getUTCHours()) + pad(t.getUTCMinutes()) + '00'; };
+    const t0 = Date.UTC(y, m - 1, d, hh, mm);
+    dates = f(t0) + '/' + f(t0 + 30 * 60000);
+  }
   const parts = [
     'action=TEMPLATE',
     'text=' + encodeURIComponent(task.title),
-    'dates=' + compact(start) + '/' + compact(addDays(start, 1)),
+    'dates=' + dates,
     'details=' + encodeURIComponent('タスクリストから登録' + (task.note ? '\n' + task.note : '')),
   ];
   const r = task.repeat;
@@ -171,15 +235,18 @@ export function carryOver(tasks, today, dryRun = false) {
   for (const t of tasks) {
     if (t.done || t.repeat || !t.dueDate || compareDates(t.dueDate, today) >= 0) continue;
     n++;
-    if (!dryRun) { t.carriedFrom = t.dueDate; t.carried = true; t.dueDate = today; }
+    if (!dryRun) {
+      if (!t.carriedFrom) { t.carriedFrom = t.dueDate; t.carriedFromTime = t.dueTime || null; } // keep the original deadline
+      t.carried = true; t.dueDate = today; t.dueTime = null;
+    }
   }
   return n;
 }
 
 // 「次はこれ」: pick up to `max` open tasks to do next, by local rules only.
 // Score: overdue 100 / today 70 / tomorrow 20, priority 高+40 中+15, carried +15,
-// morning (<12h) repeat tasks due today +10. Tasks scoring below 40 are not suggested.
-export function pickNext(tasks, today, hour = 9, max = 3) {
+// morning (<12h) repeat tasks due today +10; with `now`, timed tasks today: past +40 / within 3h +25. Tasks scoring below 40 are not suggested.
+export function pickNext(tasks, today, hour = 9, max = 3, now = null) {
   const tomorrow = addDays(today, 1);
   const scored = [];
   for (const t of tasks) {
@@ -189,9 +256,13 @@ export function pickNext(tasks, today, hour = 9, max = 3) {
     if (st === 'overdue') s += 100; else if (st === 'today') s += 70; else if (t.dueDate === tomorrow) s += 20;
     s += t.priority === 1 ? 40 : t.priority === 2 ? 15 : 0;
     if (t.carried) s += 15;
+    if (now && t.dueDate === today && t.dueTime) { // timed task today: past its time +40, within 3h +25
+      const r = remaining(t, now);
+      if (r && r.level === 'over') s += 40; else if (r && r.level === 'soon') s += 25;
+    }
     if (hour < 12 && t.repeat && (st === 'today' || st === 'overdue')) s += 10;
     if (s >= 40) scored.push({ t, s });
   }
-  scored.sort((a, b) => (b.s - a.s) || compareDates(a.t.dueDate, b.t.dueDate) || String(a.t.createdAt).localeCompare(String(b.t.createdAt)));
+  scored.sort((a, b) => (b.s - a.s) || compareDue(a.t, b.t) || String(a.t.createdAt).localeCompare(String(b.t.createdAt)));
   return scored.slice(0, max).map(x => x.t);
 }
