@@ -272,3 +272,43 @@ export function pickNext(tasks, today, hour = 9, max = 3, now = null) {
   scored.sort((a, b) => (b.s - a.s) || compareDue(a.t, b.t) || String(a.t.createdAt).localeCompare(String(b.t.createdAt)));
   return scored.slice(0, max).map(x => x.t);
 }
+
+// 毎日の繰り返しを済にしたとき: 今日の回を済の記録として残し、元のタスクは翌日の回へ進めて
+// その日まで一覧から隠す (waitUntil)。毎日以外の繰り返しは従来どおり次の回が一覧に残る。
+// Mutates t; returns the done record to add. `id` is the record's id, `now` an ISO timestamp.
+export function completeRepeat(t, today, now, id) {
+  const rec = { ...t, id, repeat: null, done: true, doneAt: now, updatedAt: now };
+  delete rec.carried; delete rec.carriedFrom; delete rec.carriedFromTime; delete rec.waitUntil;
+  t.dueDate = nextDue(t.repeat, t.dueDate, today); t.updatedAt = now;
+  if (t.repeat.type === 'daily') { rec.doneOf = t.id; t.waitUntil = t.dueDate; }
+  delete t.carried; delete t.carriedFrom; delete t.carriedFromTime;
+  return rec;
+}
+
+// A daily task done today waits (hidden) until its next day.
+export function isWaiting(t, today) {
+  return !!t && !t.done && !!t.waitUntil && compareDates(t.waitUntil, today) > 0;
+}
+
+// 済の記録を未完了に戻したとき: 元の毎日タスクがまだ待機中なら、記録を消して元のタスクを今日の回に戻す。
+// Returns the restored original, or null (then the record is simply reopened as before).
+export function undoRepeatDone(rec, tasks, today) {
+  if (!rec || !rec.doneOf) return null;
+  const orig = tasks.find(x => x.id === rec.doneOf);
+  if (!isWaiting(orig, today)) return null;
+  orig.dueDate = rec.dueDate && compareDates(rec.dueDate, today) >= 0 ? rec.dueDate : today;
+  delete orig.waitUntil;
+  const i = tasks.indexOf(rec); if (i >= 0) tasks.splice(i, 1);
+  return orig;
+}
+
+// On a new day, clear waitUntil of tasks whose day has come. Returns the number changed.
+export function wakeWaiting(tasks, today, dryRun = false) {
+  let n = 0;
+  for (const t of tasks) {
+    if (!t.waitUntil || compareDates(t.waitUntil, today) > 0) continue;
+    n++;
+    if (!dryRun) delete t.waitUntil;
+  }
+  return n;
+}

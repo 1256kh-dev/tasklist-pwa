@@ -41,7 +41,7 @@ let today = R.todayStr();
 const listName = id => { const l = data.lists.find(x => x.id === id); return l ? l.name : ''; };
 // すべて / 受信箱 tabs capture into the inbox (listId null); a list tab captures into that list.
 const targetListId = () => data.lists.some(l => l.id === tab) ? tab : null;
-const inboxCount = () => data.tasks.filter(t => t.listId == null && !t.done).length;
+const inboxCount = () => data.tasks.filter(t => t.listId == null && !t.done && !R.isWaiting(t, today)).length;
 
 function newTask(over) {
   const n = nowIso();
@@ -304,8 +304,9 @@ function render() {
   document.documentElement.dataset.density = density;
   const dBtn = $('densityBtn'); if (dBtn) dBtn.setAttribute('aria-pressed', String(density === 'compact'));
   const list = $('list'); list.textContent = '';
-  for (const id of [...selected]) if (!data.tasks.some(x => x.id === id)) selected.delete(id);
-  const mine = data.tasks.filter(t => tab === 'all' || (tab === 'inbox' ? t.listId == null : t.listId === tab));
+  for (const id of [...selected]) if (!data.tasks.some(x => x.id === id && !R.isWaiting(x, today))) selected.delete(id);
+  $('todayDate').textContent = R.formatDue(today);
+  const mine = data.tasks.filter(t => !R.isWaiting(t, today) && (tab === 'all' || (tab === 'inbox' ? t.listId == null : t.listId === tab)));
   const allUndone = mine.filter(t => !t.done);
   const next = R.pickNext(allUndone, today, new Date().getHours(), 3, new Date());
   const nextIds = new Set(next.map(t => t.id));
@@ -359,11 +360,9 @@ function render() {
 // ---------- actions ----------
 function toggleIn(t) {
   const n = nowIso();
-  if (t.done) { t.done = false; t.doneAt = null; t.updatedAt = n; }
-  else if (t.repeat) {
-    data.tasks.push({ ...t, id: uid(), repeat: null, done: true, doneAt: n, updatedAt: n, carried: undefined, carriedFrom: undefined, carriedFromTime: undefined });
-    t.dueDate = R.nextDue(t.repeat, t.dueDate, R.todayStr()); t.updatedAt = n;
-  } else { t.done = true; t.doneAt = n; t.updatedAt = n; }
+  if (t.done) { if (!R.undoRepeatDone(t, data.tasks, R.todayStr())) { t.done = false; t.doneAt = null; t.updatedAt = n; } }
+  else if (t.repeat) data.tasks.push(R.completeRepeat(t, R.todayStr(), n, uid()));
+  else { t.done = true; t.doneAt = n; t.updatedAt = n; }
   delete t.carried; delete t.carriedFrom; delete t.carriedFromTime;
 }
 function toggle(id) {
@@ -811,8 +810,8 @@ sortSheet.addEventListener('click', e => { if (e.target === sortSheet) sortSheet
 // ---------- auto carry-over of overdue one-off tasks ----------
 function carryNow() {
   const td = R.todayStr();
-  if (!R.carryOver(data.tasks, td, true) && !R.rollRepeats(data.tasks, td, true)) { today = td; return false; }
-  R.rollRepeats(data.tasks, td); R.carryOver(data.tasks, td); save(); today = td; return true;
+  if (!R.carryOver(data.tasks, td, true) && !R.rollRepeats(data.tasks, td, true) && !R.wakeWaiting(data.tasks, td, true)) { today = td; return false; }
+  R.wakeWaiting(data.tasks, td); R.rollRepeats(data.tasks, td); R.carryOver(data.tasks, td); save(); today = td; return true;
 }
 // ---------- lifecycle ----------
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); refreshRemain(); } });

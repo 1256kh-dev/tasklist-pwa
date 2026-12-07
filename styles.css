@@ -25,6 +25,7 @@ button { cursor: pointer; }
 #app { max-width: 640px; margin: 0 auto; padding: 0 16px calc(150px + env(safe-area-inset-bottom)); }
 .top { position: relative; display: flex; align-items: center; justify-content: space-between; padding-top: calc(8px + env(safe-area-inset-top)); }
 h1 { font-size: 22px; margin: 8px 0; }
+.today-date { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
 .icon-btn { min-width: 44px; min-height: 44px; border: 0; background: none; font-size: 26px; border-radius: 12px; }
 .icon-btn.small { font-size: 22px; }
 .menu { position: absolute; right: 0; top: 100%; z-index: 20; background: var(--surface); border: 1px solid var(--border);
