@@ -10,9 +10,22 @@ t('daily: record done today, original waits until tomorrow', () => {
   assert.equal(a.done, false); assert.equal(a.dueDate, '2026-12-08'); assert.equal(a.waitUntil, '2026-12-08');
   assert.equal(R.isWaiting(a, T), true); assert.equal(R.isWaiting(a, '2026-12-08'), false);
 });
-t('weekly unchanged: no wait', () => {
+t('weekly (月・水): waits until Wednesday', () => {
   const a = mk({ repeat: { type: 'weekly', weekdays: [1, 3] } }); const rec = R.completeRepeat(a, T, N, 'r');
-  assert.equal(a.waitUntil, undefined); assert.equal(rec.doneOf, undefined); assert.equal(a.dueDate, '2026-12-09');
+  assert.equal(a.waitUntil, '2026-12-09'); assert.equal(rec.doneOf, 'a'); assert.equal(a.dueDate, '2026-12-09');
+  assert.equal(R.isWaiting(a, '2026-12-08'), true); assert.equal(R.isWaiting(a, '2026-12-09'), false);
+});
+t('weekdays: Friday done -> back on Monday', () => {
+  const a = mk({ dueDate: '2026-12-11', repeat: { type: 'weekly', weekdays: [1, 2, 3, 4, 5] } }); R.completeRepeat(a, '2026-12-11', N, 'r');
+  assert.equal(a.waitUntil, '2026-12-14'); assert.equal(R.isWaiting(a, '2026-12-13'), true);
+});
+t('monthly: waits until next month day', () => {
+  const a = mk({ repeat: { type: 'monthly', days: [7] } }); R.completeRepeat(a, T, N, 'r');
+  assert.equal(a.waitUntil, '2027-01-07');
+});
+t('weekly undo same day restores', () => {
+  const a = mk({ repeat: { type: 'weekly', weekdays: [1] } }); const tasks = [a]; tasks.push(R.completeRepeat(a, T, N, 'r'));
+  assert.equal(R.undoRepeatDone(tasks[1], tasks, T), a); assert.equal(a.dueDate, T); assert.equal(tasks.length, 1);
 });
 t('carried marks cleared, record has no waitUntil', () => {
   const a = mk({ carried: true, carriedFrom: '2026-12-01' }); const rec = R.completeRepeat(a, T, N, 'r');
@@ -40,4 +53,4 @@ t('waiting not picked by pickNext when filtered', () => {
   const a = mk(); R.completeRepeat(a, T, N, 'r');
   assert.deepEqual(R.pickNext([a].filter(x => !R.isWaiting(x, T)), T), []);
 });
-console.log(`daily: ${pass} passed, ${fail} failed`); if (fail) process.exit(1);
+console.log(`repeat-done: ${pass} passed, ${fail} failed`); if (fail) process.exit(1);

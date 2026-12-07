@@ -273,24 +273,24 @@ export function pickNext(tasks, today, hour = 9, max = 3, now = null) {
   return scored.slice(0, max).map(x => x.t);
 }
 
-// 毎日の繰り返しを済にしたとき: 今日の回を済の記録として残し、元のタスクは翌日の回へ進めて
-// その日まで一覧から隠す (waitUntil)。毎日以外の繰り返しは従来どおり次の回が一覧に残る。
+// 繰り返しを済にしたとき (毎日・平日・週末・毎週・毎月・毎年すべて): 今回の分を済の記録として残し、
+// 元のタスクは次の回へ進めてその日まで一覧から隠す (waitUntil)。
 // Mutates t; returns the done record to add. `id` is the record's id, `now` an ISO timestamp.
 export function completeRepeat(t, today, now, id) {
   const rec = { ...t, id, repeat: null, done: true, doneAt: now, updatedAt: now };
   delete rec.carried; delete rec.carriedFrom; delete rec.carriedFromTime; delete rec.waitUntil;
   t.dueDate = nextDue(t.repeat, t.dueDate, today); t.updatedAt = now;
-  if (t.repeat.type === 'daily') { rec.doneOf = t.id; t.waitUntil = t.dueDate; }
+  rec.doneOf = t.id; t.waitUntil = t.dueDate;
   delete t.carried; delete t.carriedFrom; delete t.carriedFromTime;
   return rec;
 }
 
-// A daily task done today waits (hidden) until its next day.
+// A repeat task done for this time waits (hidden) until its next occurrence.
 export function isWaiting(t, today) {
   return !!t && !t.done && !!t.waitUntil && compareDates(t.waitUntil, today) > 0;
 }
 
-// 済の記録を未完了に戻したとき: 元の毎日タスクがまだ待機中なら、記録を消して元のタスクを今日の回に戻す。
+// 済の記録を未完了に戻したとき: 元の繰り返しタスクがまだ待機中なら、記録を消して元のタスクを今日の回に戻す。
 // Returns the restored original, or null (then the record is simply reopened as before).
 export function undoRepeatDone(rec, tasks, today) {
   if (!rec || !rec.doneOf) return null;
