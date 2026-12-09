@@ -817,6 +817,21 @@ function carryNow() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); refreshRemain(); } });
 setInterval(() => { if (R.todayStr() !== today && carryNow() !== undefined) render(); else refreshRemain(); }, 60000);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+// ---------- ?add=<title> intake ----------
+// Opening the app URL with ?add=<title> adds that title to 受信箱 once. The query is removed from the address first,
+// so a reload, the service-worker update reload or reopening from history does not add it again.
+function takeAddParam() {
+  const r = L.readAddParam(location.search);
+  if (!r.found) return;
+  try { history.replaceState(history.state, '', location.pathname + r.rest + location.hash); } catch (e) { /* keep going */ }
+  if (!r.title) { showToast('追加するタイトルが空だったため、何も追加しませんでした', false); return; }
+  if (loadFailed) { showToast('保存データが読めないため、受け取ったタスクを追加できませんでした', false); return; }
+  const nt = newTask({ title: r.title, listId: null });
+  tab = 'inbox'; selected.clear(); lsSet('tasklist.tab', tab);
+  const shown = Array.from(r.title).length > 30 ? Array.from(r.title).slice(0, 30).join('') + '…' : r.title;
+  mutate(() => data.tasks.push(nt), `「${shown}」を受信箱に追加しました` + (r.cut ? `（${L.MAX_ADD_TITLE}文字までに短縮）` : ''));
+}
+
 if ('serviceWorker' in navigator) {
   // When an updated worker takes over, reload once so the new files are used right away.
   const hadController = !!navigator.serviceWorker.controller;
@@ -830,6 +845,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 carryNow();
+takeAddParam();
 render();
 maybeNotify();
 
