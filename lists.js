@@ -126,3 +126,19 @@ export function migrate(d) {
   }
   return null;
 }
+
+// ---------- ?add=<title> intake (other apps open the app URL to drop a task into 受信箱) ----------
+export const MAX_ADD_TITLE = 200;
+// Returns { found, title, cut, rest }: found = the query had an `add` key; title = cleaned title or null when empty;
+// cut = title was shortened to MAX_ADD_TITLE characters; rest = the query string without `add` ('' or '?a=b').
+export function readAddParam(search) {
+  const p = new URLSearchParams(typeof search === 'string' ? search : '');
+  if (!p.has('add')) return { found: false, title: null, cut: false, rest: typeof search === 'string' ? search : '' };
+  const raw = p.getAll('add').find(v => v.trim()) || '';
+  p.delete('add');
+  const q = p.toString();
+  const chars = Array.from(raw.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/g, ' ').replace(/\s+/g, ' ').trim());
+  const cut = chars.length > MAX_ADD_TITLE;
+  const title = chars.slice(0, MAX_ADD_TITLE).join('').trim();
+  return { found: true, title: title || null, cut, rest: q ? '?' + q : '' };
+}
