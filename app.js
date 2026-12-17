@@ -14,9 +14,13 @@ const lsGet = (k, def = null) => { try { return localStorage.getItem(k) ?? def; 
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 // An unreadable stored value is never overwritten: it is copied to BROKEN_KEY and save() is a no-op while loadFailed.
 let loadFailed = false, brokenRaw = null;
+// The raw string of KEY as this screen last read or wrote it. Another screen (PWA + Chrome tab) changing KEY
+// shows up as a different stored value; save() then re-reads instead of overwriting the other screen's change.
+let lastRaw = null;
 let data = load();
 function load() {
   const raw = lsGet(KEY);
+  lastRaw = raw; loadFailed = false; brokenRaw = null;
   const r = L.readStored(raw, R.todayStr()); // v1 data is upgraded in memory; written back on the next save
   if (r.failed) {
     loadFailed = true; brokenRaw = raw;
@@ -24,10 +28,21 @@ function load() {
   } else r.data.trash = L.pruneTrash(r.data.trash, Date.now());
   return r.data;
 }
+// Returns true when written (or intentionally skipped while the stored data is unreadable);
+// false when nothing was written: the stored value was changed by another screen (-> re-read) or the write failed.
 function save() {
-  if (loadFailed) return;
-  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('保存できませんでした（容量不足の可能性）'); }
+  if (loadFailed) return true;
+  if (lsGet(KEY) !== lastRaw) { reloadFromStorage('別の画面で更新されたので読み直しました（直前の操作は反映されていません）'); return false; }
+  try { const s = JSON.stringify(data); localStorage.setItem(KEY, s); lastRaw = s; return true; } catch (e) { alert('保存できませんでした（容量不足の可能性）'); return false; }
 }
+function reloadFromStorage(msg) {
+  clearTimeout(priTimer); priTimer = null; priSnap = null;
+  data = load(); undoStack = [];
+  if (!validTab(tab)) tab = 'all';
+  render(); if (listSheet.open) drawListSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet(); if (trashSheet.open) drawTrashSheet();
+  if (msg) showToast(msg, false);
+}
+window.addEventListener('storage', e => { if (e.key === KEY || e.key === null) { if (lsGet(KEY) !== lastRaw) reloadFromStorage(); } });
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 const nowIso = () => new Date().toISOString();
 
@@ -51,14 +66,23 @@ function newTask(over) {
 // ---------- undo / toast ----------
 const UNDO_MAX = 3;
 let undoStack = [], toastTimer = null;
-const snap = () => JSON.stringify({ lists: data.lists, tasks: data.tasks, trash: data.trash, routines: data.routines, seasonal: data.seasonal, hiddenSugg: data.hiddenSugg });
+const snap = () => JSON.stringify({ lists: data.lists, tasks: data.tasks, trash: data.trash, routines: data.routines, seasonal: data.seasonal, hiddenSugg: data.hiddenSugg, lastExportAt: data.lastExportAt || null, loadFailed });
+function restoreSnap(str) {
+  const s = JSON.parse(str); data.lists = s.lists; data.tasks = s.tasks; data.trash = s.trash || []; data.routines = s.routines || []; data.seasonal = s.seasonal || []; data.hiddenSugg = s.hiddenSugg || {};
+  data.lastExportAt = s.lastExportAt || null; loadFailed = !!s.loadFailed && lsGet(KEY) === brokenRaw; // only while the unreadable original is still what is stored
+  if (!validTab(tab)) tab = 'all';
+}
 const pushSnap = s => { undoStack.push(s); if (undoStack.length > UNDO_MAX) undoStack.shift(); };
 function mutate(fn, msg) {
   flushPri();
-  pushSnap(snap());
-  fn();
-  save(); render();
-  if (msg) showToast(msg);
+  const before = snap();
+  try { fn(); } catch (e) {
+    restoreSnap(before); render(); showToast('操作に失敗しました', false); return false;
+  }
+  pushSnap(before);
+  const ok = save(); render();
+  if (ok && msg) showToast(msg);
+  return ok;
 }
 function showToast(msg, undoable = true) {
   $('toastMsg').textContent = msg;
@@ -71,9 +95,9 @@ function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 $('toastUndo').onclick = () => {
   flushPri();
   if (!undoStack.length) { hideToast(); return; }
-  const s = JSON.parse(undoStack.pop()); data.lists = s.lists; data.tasks = s.tasks; data.trash = s.trash || []; data.routines = s.routines || []; data.seasonal = s.seasonal || []; data.hiddenSugg = s.hiddenSugg || {};
-  if (!validTab(tab)) tab = 'all';
-  save(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet(); if (trashSheet.open) drawTrashSheet();
+  restoreSnap(undoStack.pop());
+  if (!save()) { hideToast(); render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet(); if (trashSheet.open) drawTrashSheet(); return; }
+  render(); if (listSheet.open) drawListSheet(); if (routineSheet.open) drawRoutineSheet(); if (sortSheet.open) drawSortSheet(); if (seasonalSheet.open) drawSeasonalSheet(); if (trashSheet.open) drawTrashSheet();
   const n = undoStack.length;
   showToast(n ? `元に戻しました（あと${n}回）` : '元に戻しました', n > 0);
 };
@@ -114,7 +138,8 @@ function taskRow(t, opts = {}) {
   const v = dueView(t);
   const st = v.dueDate ? R.dueStatus(v.dueDate, today) : 'none';
   const rem = v.dueDate && !t.done ? R.remaining(v, new Date()) : null;
-  if (v.dueDate) {
+  // normal density: "今日中" already says it, so a time-less today does not also get a "今日" date
+  if (v.dueDate && !(density === 'normal' && st === 'today' && !v.dueTime && rem)) {
     const p = v.dueDate.split('-'), tm = v.dueTime ? ' ' + v.dueTime : '';
     meta.append(el('span', 'due ' + st + (t.carried ? ' carried' : ''), (st === 'today' ? '今日' : `${+p[1]}/${+p[2]}`) + tm));
   }
@@ -122,6 +147,7 @@ function taskRow(t, opts = {}) {
   if (t.repeat) { const rp = el('span', 'rep', '↻'); rp.setAttribute('aria-label', R.repeatLabel(t.repeat)); meta.append(rp); }
   if (tab === 'all') { const nm = t.listId == null ? '受信箱' : listName(t.listId); if (nm) { const tg = el('span', 'tag' + (t.listId == null ? ' inbox' : ''), nm); tg.title = nm; meta.append(tg); } }
   row.dataset.p = t.priority;
+  row.classList.toggle('is-carried', !!t.carried && !t.done); // the row mark must not depend on the date span (hidden in normal density)
   body.setAttribute('aria-label', [t.title, '優先度 ' + PRI[t.priority],
     v.dueDate ? (st === 'overdue' ? '期限切れ ' : st === 'today' ? '今日 ' : '期限 ') + R.formatDueTime(v.dueDate, v.dueTime) : '',
     rem ? rem.text : '',
@@ -171,7 +197,8 @@ function priButton(t, row) {
     e.stopPropagation();
     if (!priSnap) priSnap = snap();
     t.priority = t.priority >= 3 ? 1 : t.priority + 1; t.updatedAt = nowIso();
-    row.dataset.p = t.priority; lab(); save();
+    row.dataset.p = t.priority; lab();
+    if (!save()) { if (!priTimer) priSnap = null; return; } // re-read (other screen) or write failed
     showToast('優先度 ' + PRI[t.priority]);
     clearTimeout(priTimer);
     priTimer = setTimeout(() => { flushPri(); render(); }, 1200);
@@ -294,7 +321,15 @@ function renderTabs() {
   });
   const sel = nav.querySelector('[aria-selected="true"]');
   if (sel && sel.scrollIntoView) sel.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  updateTabFade();
 }
+function updateTabFade() {
+  const nav = $('tabs'), max = nav.scrollWidth - nav.clientWidth;
+  nav.classList.toggle('more-r', max > 2 && nav.scrollLeft < max - 2);
+  nav.classList.toggle('more-l', max > 2 && nav.scrollLeft > 2);
+}
+$('tabs').addEventListener('scroll', updateTabFade, { passive: true });
+window.addEventListener('resize', updateTabFade);
 
 function render() {
   today = R.todayStr();
@@ -363,7 +398,7 @@ function toggleIn(t) {
   if (t.done) { if (!R.undoRepeatDone(t, data.tasks, R.todayStr())) { t.done = false; t.doneAt = null; t.updatedAt = n; } }
   else if (t.repeat) data.tasks.push(R.completeRepeat(t, R.todayStr(), n, uid()));
   else { t.done = true; t.doneAt = n; t.updatedAt = n; }
-  delete t.carried; delete t.carriedFrom; delete t.carriedFromTime;
+  delete t.carried; // only the blue mark goes; carriedFrom (the first deadline) is kept
 }
 function toggle(id) {
   const t = data.tasks.find(x => x.id === id); if (!t) return;
@@ -376,7 +411,7 @@ const selTasks = () => data.tasks.filter(t => selected.has(t.id));
 function updateBulk() {
   const n = selected.size;
   $('bulkBar').hidden = !n; $('addBar').hidden = !!n;
-  $('bulkCount').textContent = n;
+  $('bulkCount').textContent = `${n}件選択`; $('bulkCount').setAttribute('aria-label', `${n}件選択`);
   const allDone = n > 0 && selTasks().every(t => t.done);
   $('bulkDone').textContent = allDone ? '未完了' : '完了';
 }
@@ -431,11 +466,17 @@ function moveToList(id, listId) {
   mutate(() => { t.listId = listId; t.updatedAt = nowIso(); }, `「${name}」へ移動しました`);
 }
 
+// "「題名」を受信箱に追加しました" / "…をリスト名に追加しました" (long titles are shortened)
+function addedMsg(nt) {
+  const t = nt.title.length > 20 ? nt.title.slice(0, 20) + '…' : nt.title;
+  return `「${t}」を${nt.listId == null ? '受信箱' : listName(nt.listId)}に追加しました`;
+}
 $('addBar').onsubmit = e => {
   e.preventDefault();
   const title = $('addInput').value.trim();
   if (!title) return;
-  mutate(() => data.tasks.push(newTask({ title })));
+  const nt = newTask({ title });
+  mutate(() => data.tasks.push(nt), addedMsg(nt));
   $('addInput').value = '';
   $('addInput').focus(); // keep the keyboard up for rapid entry
 };
@@ -491,7 +532,7 @@ if (SR) {
     input.placeholder = '話してください…';
     toggleVoice($('micBtn'), {
       onInterim: t => { input.value = t; },
-      onFinal: title => { const nt = newTask({ title }); mutate(() => data.tasks.push(nt), `「${title}」を${nt.listId == null ? '受信箱に' : ''}追加しました`); },
+      onFinal: title => { const nt = newTask({ title }); mutate(() => data.tasks.push(nt), addedMsg(nt)); },
       onEnd: () => { input.placeholder = ph; input.value = prev; },
     });
     if (!voice) input.placeholder = ph; // the tap cancelled a running session
@@ -520,6 +561,7 @@ function refreshMenuInfo() {
 }
 $('menuBtn').onclick = e => { e.stopPropagation(); setMenu(menu.hidden); };
 document.addEventListener('click', e => { if (!menu.contains(e.target)) setMenu(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { setMenu(false); $('menuBtn').focus(); } });
 menu.onclick = e => {
   const act = e.target.dataset && e.target.dataset.act; if (!act) return;
   setMenu(false);
@@ -572,6 +614,7 @@ $('importFile').onchange = async e => {
       data.lastExportAt = m.lastExportAt;
       data.routines = m.routines; data.routinesSeeded = true;
       data.seasonal = m.seasonal; data.seasonalSeeded = true; data.hiddenSugg = m.hiddenSugg;
+      applyCarry(); // an old export may hold overdue / waiting tasks: bring it up to today now
     });
   } catch (err) { alert('読み込めませんでした。ファイルの形式が正しくありません。'); }
 };
@@ -590,8 +633,12 @@ function updateBanner() {
 }
 $('failExport').onclick = () => download(brokenRaw, 'tasks-broken');
 $('failReset').onclick = () => {
-  if (!confirm('新しく始めますか？ 以降の変更は保存されます。元のデータは退避したままです。')) return;
-  loadFailed = false; save(); render();
+  // If the copy in BROKEN_KEY did not make it, write the original out as a file before anything can replace it.
+  const backedUp = lsGet(BROKEN_KEY) === brokenRaw;
+  if (!backedUp) download(brokenRaw, 'tasks-broken');
+  if (!confirm(backedUp ? '新しく始めますか？ 以降の変更は保存されます。元のデータは退避したままです。'
+    : '元のデータの退避に失敗したので、ファイルに書き出しました。新しく始めますか？ 以降の変更は保存されます（ファイルは大切に保管してください）。')) return;
+  loadFailed = false; undoStack = []; save(); render();
 };
 $('bannerExport').onclick = doExport;
 $('bannerClose').onclick = () => { lsSet('tasklist.bannerDismissed', String(Date.now())); updateBanner(); };
@@ -732,6 +779,7 @@ function openSheet(task, fresh) {
   $('fNote').value = draft.note || ''; growNote();
   $('editActions').hidden = !task;
   $('delTop').hidden = !task;
+  if (task) { $('doneBtn').textContent = task.done ? '未完了に戻す' : '完了にする'; $('doneBtn').classList.toggle('ok', !task.done); }
   drawSheet();
   hideToast();
   sheet.showModal();
@@ -752,18 +800,27 @@ $('fDue').onchange = () => { draft.dueDate = $('fDue').value || null; if (!draft
 $('fDueClear').onclick = () => { draft.dueDate = null; $('fDue').value = ''; $('fTime').value = ''; dueAuto = false; syncTime(); };
 $('sheetCancel').onclick = () => sheet.close();
 sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+// Reads the sheet into draft; false (with a hint) when it cannot be saved yet.
+function readSheet() {
+  const title = $('fTitle').value.trim();
+  if (!title) { $('fTitle').focus(); return false; }
+  if (draft.repeat && draft.repeat.type === 'weekly' && !draft.repeat.weekdays.length) { alert('曜日を選んでください'); return false; }
+  if (draft.repeat && draft.repeat.type === 'monthly' && !R.monthlyDays(draft.repeat).length) { alert('日を選んでください'); return false; }
+  draft.title = title; draft.dueDate = $('fDue').value || null; draft.dueTime = draft.dueDate ? ($('fTime').value || null) : null; draft.note = $('fNote').value.trim().slice(0, 2000);
+  return true;
+}
+function applyDraft(t, n) {
+  if (t.dueDate !== draft.dueDate || (t.dueTime || null) !== draft.dueTime) { delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; }
+  Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime, repeat: draft.repeat, updatedAt: n });
+}
 $('sheetForm').onsubmit = e => {
   e.preventDefault();
-  const title = $('fTitle').value.trim();
-  if (!title) { $('fTitle').focus(); return; }
-  if (draft.repeat && draft.repeat.type === 'weekly' && !draft.repeat.weekdays.length) { alert('曜日を選んでください'); return; }
-  if (draft.repeat && draft.repeat.type === 'monthly' && !R.monthlyDays(draft.repeat).length) { alert('日を選んでください'); return; }
-  draft.title = title; draft.dueDate = $('fDue').value || null; draft.dueTime = draft.dueDate ? ($('fTime').value || null) : null; draft.note = $('fNote').value.trim().slice(0, 2000);
+  if (!readSheet()) return;
   mutate(() => {
     const n = nowIso();
     if (editingId) {
       const t = data.tasks.find(x => x.id === editingId);
-      if (t) { if (t.dueDate !== draft.dueDate || (t.dueTime || null) !== draft.dueTime) { delete t.carried; delete t.carriedFrom; delete t.carriedFromTime; } Object.assign(t, { title: draft.title, note: draft.note, listId: draft.listId, priority: draft.priority, dueDate: draft.dueDate, dueTime: draft.dueTime, repeat: draft.repeat, updatedAt: n }); }
+      if (t) applyDraft(t, n);
     } else data.tasks.push({ ...draft, updatedAt: n });
   });
   if (!editingId) $('addInput').value = '';
@@ -772,6 +829,13 @@ $('sheetForm').onsubmit = e => {
 $('gcalBtn').onclick = () => {
   const t = { ...draft, title: $('fTitle').value.trim() || draft.title, dueDate: $('fDue').value || null, dueTime: $('fDue').value ? ($('fTime').value || null) : null, note: $('fNote').value.trim() };
   window.open(R.googleCalendarUrl(t), '_blank', 'noopener');
+};
+// Saves what was edited in the sheet, then completes (or reopens) it: one step for 元に戻す, same as the swipe.
+$('doneBtn').onclick = () => {
+  if (!readSheet()) return;
+  const t = data.tasks.find(x => x.id === editingId); sheet.close(); if (!t) return;
+  const wasDone = t.done;
+  mutate(() => { applyDraft(t, nowIso()); toggleIn(t); }, wasDone ? '未完了に戻しました' : '済にしました');
 };
 $('delTop').onclick = () => {
   sheet.close();
@@ -808,14 +872,21 @@ sortSheet.addEventListener('close', () => { document.body.append($('toast')); })
 sortSheet.addEventListener('click', e => { if (e.target === sortSheet) sortSheet.close(); });
 
 // ---------- auto carry-over of overdue one-off tasks ----------
+// lastCarryDay (not `today`, which every render() rewrites) records the day the carry-over last ran.
+let lastCarryDay = null;
+function applyCarry() {
+  const td = R.todayStr(); lastCarryDay = td; today = td;
+  if (!R.carryOver(data.tasks, td, true) && !R.rollRepeats(data.tasks, td, true) && !R.wakeWaiting(data.tasks, td, true)) return false;
+  R.wakeWaiting(data.tasks, td); R.rollRepeats(data.tasks, td); R.carryOver(data.tasks, td);
+  return true;
+}
 function carryNow() {
-  const td = R.todayStr();
-  if (!R.carryOver(data.tasks, td, true) && !R.rollRepeats(data.tasks, td, true) && !R.wakeWaiting(data.tasks, td, true)) { today = td; return false; }
-  R.wakeWaiting(data.tasks, td); R.rollRepeats(data.tasks, td); R.carryOver(data.tasks, td); save(); today = td; return true;
+  if (lsGet(KEY) !== lastRaw) reloadFromStorage(); // a missed storage event: catch up before carrying over
+  const ch = applyCarry(); if (ch) save(); return ch;
 }
 // ---------- lifecycle ----------
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { carryNow(); render(); maybeNotify(); refreshRemain(); } });
-setInterval(() => { if (R.todayStr() !== today && carryNow() !== undefined) render(); else refreshRemain(); }, 60000);
+setInterval(() => { if (R.todayStr() !== lastCarryDay) { carryNow(); render(); } else refreshRemain(); }, 60000);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {
   // When an updated worker takes over, reload once so the new files are used right away.

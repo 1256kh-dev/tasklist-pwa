@@ -90,13 +90,14 @@
       <button type="submit" class="btn primary">保存</button>
     </div>
     <div class="actions edit-only" id="editActions">
+      <button type="button" id="doneBtn" class="btn ok">完了にする</button>
       <button type="button" id="gcalBtn" class="btn">Googleカレンダーに登録</button>
     </div>
   </form>
 </dialog>
 <div id="bulkBar" class="bulkbar" hidden>
   <button type="button" id="bulkClear" class="btn" aria-label="選択を解除">✕</button>
-  <output id="bulkCount" class="bulk-count" aria-live="polite">0</output>
+  <output id="bulkCount" class="bulk-count" aria-live="polite">0件選択</output>
   <button type="button" id="bulkDone" class="btn ok">完了</button>
   <button type="button" id="bulkMove" class="btn">移動</button>
   <button type="button" id="bulkDue" class="btn">期限</button>
