@@ -87,5 +87,13 @@ t('routines tolerate inbox-bearing data', () => {
   const m = L.migrate({ version: 2, lists: [{ id: 'x', name: 'a' }], tasks: [{ id: '1', title: 'i', listId: null }], routines: [{ id: 'r', name: 'n', listId: null, steps: ['s'] }] });
   assert.equal(m.routines[0].listId, 'x');
 });
+t('invalid repeat loads as repeat:null, task kept; valid ones kept', () => {
+  const mk = (id, repeat) => ({ id, title: 'T' + id, priority: 2, dueDate: null, done: false, listId: 'a', repeat });
+  const d = { version: 2, lists: [{ id: 'a', name: 'A' }], tasks: [mk('1', { type: 'bogus' }), mk('2', { type: 'weekly' }), mk('3', 'daily'), mk('4', { type: 'yearly', month: 13, day: 1 }),
+    mk('5', { type: 'weekly', weekdays: [1, 3] }), mk('6', { type: 'monthly', day: 5 }), mk('7', { type: 'yearly', month: 2, day: 29 }), mk('8', { type: 'daily' }), mk('9', { type: 'monthly', days: [] })] };
+  const m = L.migrate(d);
+  assert.equal(m.tasks.length, 9);
+  assert.deepEqual(m.tasks.map(x => x.repeat), [null, null, null, null, { type: 'weekly', weekdays: [1, 3] }, { type: 'monthly', days: [5] }, { type: 'yearly', month: 2, day: 29 }, { type: 'daily' }, null]);
+});
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

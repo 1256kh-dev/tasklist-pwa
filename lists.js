@@ -1,5 +1,5 @@
 // Pure data helpers: list defaults, migration (v1 -> v2), naming. No DOM access.
-import { monthlyDays } from './recur.js';
+import { monthlyDays, validRepeat } from './recur.js';
 import { exampleRoutine, normaliseRoutines } from './routines.js';
 export const MAX_LIST_NAME = 20;
 export const MAX_LISTS = 10;
@@ -17,7 +17,12 @@ export function normalizeRepeat(r) {
   const { day, ...rest } = r;
   return { ...rest, days: monthlyDays(r) };
 }
-const fixTask = t => (t && t.repeat ? { ...t, repeat: normalizeRepeat(t.repeat) } : t);
+// An unusable repeat rule never drops the task: it loads as a one-off (repeat: null).
+const fixTask = t => {
+  if (!t || !t.repeat) return t;
+  const r = normalizeRepeat(t.repeat);
+  return { ...t, repeat: validRepeat(r) ? r : null };
+};
 export function exampleSeasonal() {
   return [
     { id: 'seasonal-osouji', title: '大掃除', months: [12] },
@@ -52,9 +57,9 @@ function withSeasonal(d, out) {
   if (d.seasonalSeeded) return { ...out, seasonal: [], seasonalSeeded: true, hiddenSugg };
   return { ...out, seasonal: exampleSeasonal(), seasonalSeeded: true, hiddenSugg };
 }
-// 最近削除: [{ task, deletedAt(ISO) }], kept 14 days / at most 200, newest first.
+// 最近削除: [{ task, deletedAt(ISO) }], kept 14 days / at most 2000, newest first (the oldest are the ones dropped over the cap).
 export const TRASH_DAYS = 14;
-export const MAX_TRASH = 200;
+export const MAX_TRASH = 2000;
 export function normaliseTrash(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.filter(x => x && typeof x === 'object' && x.task && typeof x.task === 'object' && typeof x.task.id === 'string' && x.task.id

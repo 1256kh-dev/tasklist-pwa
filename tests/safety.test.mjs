@@ -35,12 +35,22 @@ t('pruneTrash: 14 days boundary (exactly 14d kept, older dropped)', () => {
   const out = L.pruneTrash([ent('a', NOW - 14 * DAY), ent('b', NOW - 14 * DAY - 1), ent('c', NOW - DAY)], NOW);
   assert.deepEqual(out.map(x => x.task.id), ['c', 'a']);
 });
-t('pruneTrash: newest first, capped at 200 (newest kept)', () => {
-  const arr = Array.from({ length: 250 }, (_, i) => ent('i' + i, NOW - i * 1000));
+t('pruneTrash: newest first, capped at MAX_TRASH=2000 (newest kept, oldest dropped)', () => {
+  assert.equal(L.MAX_TRASH, 2000);
+  const arr = Array.from({ length: 2050 }, (_, i) => ent('i' + i, NOW - i * 1000));
   const out = L.pruneTrash(arr, NOW);
-  assert.equal(out.length, 200);
+  assert.equal(out.length, 2000);
   assert.equal(out[0].task.id, 'i0');
-  assert.equal(out[199].task.id, 'i199');
+  assert.equal(out[1999].task.id, 'i1999');
+});
+t('pruneTrash: 250 items (old cap was 200) are all kept; a fresh batch survives over the cap', () => {
+  const old = Array.from({ length: 2000 }, (_, i) => ent('o' + i, NOW - DAY - i * 1000));
+  const fresh = [ent('n1', NOW), ent('n2', NOW)];
+  const out = L.pruneTrash([...fresh, ...old], NOW);
+  assert.equal(out.length, 2000);
+  assert.deepEqual(out.slice(0, 2).map(x => x.task.id).sort(), ['n1', 'n2']);
+  assert.equal(out.some(x => x.task.id === 'o1999'), false);
+  assert.equal(L.pruneTrash(Array.from({ length: 250 }, (_, i) => ent('k' + i, NOW - i * 1000)), NOW).length, 250);
 });
 t('pruneTrash: bad input and bad dates are dropped', () => {
   assert.deepEqual(L.pruneTrash(undefined, NOW), []);

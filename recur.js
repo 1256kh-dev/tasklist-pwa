@@ -53,6 +53,19 @@ function monthlyDay(y, m, day) {
   return day === 'last' ? dim : Math.min(day, dim);
 }
 
+// Is `r` a repeat rule nextDue() can use? (null/undefined = no repeat is handled by the caller.)
+export function validRepeat(r) {
+  if (!r || typeof r !== 'object') return false;
+  const int = (x, a, b) => Number.isInteger(x) && x >= a && x <= b;
+  switch (r.type) {
+    case 'daily': return true;
+    case 'weekly': return Array.isArray(r.weekdays) && r.weekdays.length > 0 && r.weekdays.every(x => int(x, 0, 6));
+    case 'monthly': return monthlyDays(r).length > 0;
+    case 'yearly': return int(r.month, 1, 12) && int(r.day, 1, 31);
+  }
+  return false;
+}
+
 export function nextDue(repeat, dueDate, today) {
   let start = dueDate || today;
   if (compareDates(today, start) > 0) start = today;
@@ -290,12 +303,15 @@ export function isWaiting(t, today) {
   return !!t && !t.done && !!t.waitUntil && compareDates(t.waitUntil, today) > 0;
 }
 
-// 済の記録を未完了に戻したとき: 元の繰り返しタスクがまだ待機中なら、記録を消して元のタスクを今日の回に戻す。
+// 済の記録を未完了に戻したとき: 元の繰り返しタスクがまだ待機中で、しかもその記録が元タスクの最新の回
+// (同じ doneOf の記録のうち doneAt が最も新しい) のときだけ、記録を消して元のタスクを今日の回に戻す。
+// それ以外 (古い回の記録など) は何もせず null を返し、呼び出し側が記録を単に未完了へ戻す。
 // Returns the restored original, or null (then the record is simply reopened as before).
 export function undoRepeatDone(rec, tasks, today) {
   if (!rec || !rec.doneOf) return null;
   const orig = tasks.find(x => x.id === rec.doneOf);
   if (!isWaiting(orig, today)) return null;
+  if (tasks.some(x => x !== rec && x.doneOf === rec.doneOf && String(x.doneAt || '') > String(rec.doneAt || ''))) return null;
   orig.dueDate = rec.dueDate && compareDates(rec.dueDate, today) >= 0 ? rec.dueDate : today;
   delete orig.waitUntil;
   const i = tasks.indexOf(rec); if (i >= 0) tasks.splice(i, 1);

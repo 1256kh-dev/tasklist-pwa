@@ -40,6 +40,16 @@ t('undo next day: not restored (record reopens as before)', () => {
   const a = mk(); const tasks = [a]; tasks.push(R.completeRepeat(a, T, N, 'r'));
   assert.equal(R.undoRepeatDone(tasks[1], tasks, '2026-12-08'), null); assert.equal(tasks.length, 2);
 });
+t('undo an older record while a newer one exists: not restored, just reopened', () => {
+  const a = mk(); const tasks = [a];
+  const r1 = R.completeRepeat(a, T, '2026-12-07T01:00:00.000Z', 'r1'); tasks.push(r1);
+  R.wakeWaiting([a], '2026-12-08');
+  const r2 = R.completeRepeat(a, '2026-12-08', '2026-12-08T01:00:00.000Z', 'r2'); tasks.push(r2);
+  assert.equal(R.isWaiting(a, '2026-12-08'), true);
+  assert.equal(R.undoRepeatDone(r1, tasks, '2026-12-08'), null);
+  assert.equal(tasks.length, 3); assert.equal(a.waitUntil, '2026-12-09'); assert.equal(r1.done, true);
+  assert.equal(R.undoRepeatDone(r2, tasks, '2026-12-08'), a); assert.equal(tasks.length, 2); assert.equal(a.dueDate, '2026-12-08');
+});
 t('wakeWaiting next day clears, same day keeps', () => {
   const a = mk(); R.completeRepeat(a, T, N, 'r');
   assert.equal(R.wakeWaiting([a], T), 0); assert.equal(a.waitUntil, '2026-12-08');
